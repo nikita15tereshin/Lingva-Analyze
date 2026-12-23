@@ -54,23 +54,20 @@ doc_type = st.sidebar.text_input("Тип (отчет, речь…)", value="")
 
 if uploaded_file is not None:
     if st.sidebar.button("Обработать"):
-        with st.spinner("Извлекаем текст..."):
+        with st.spinner("Обработка документа (текст, NLP, БД)..."):
             try:
                 raw_bytes = uploaded_file.getvalue()
-                extracted_text = extract_and_normalize(io.BytesIO(raw_bytes), uploaded_file.name)
-
                 db = SessionLocal()
                 try:
-                    doc = create_document(
+                    from src.services.document_service import process_and_store_document
+                    doc = process_and_store_document(
                         db,
-                        filename=uploaded_file.name,
+                        io.BytesIO(raw_bytes),
+                        uploaded_file.name,
                         country=country_code or None,
                         external_code=external_code.strip() or None,
                         doc_type=doc_type.strip() or None,
                     )
-                    with st.spinner("NLP-анализ (лемматизация)..."):
-                        nlp_results = process_text(extracted_text)
-                    save_nlp_data_to_db(db, doc.id, nlp_results)
                     st.success(f"Сохранено в БД! document_id = {doc.id}")
                 finally:
                     db.close()

@@ -1,10 +1,11 @@
 import pytest
 
-from src.db.models import Base, Document, RegionalWord
+from src.db.models import Base, Document, Sentence, Token, LexicalIndex, RegionalWord
 from src.db.crud import (
     create_document,
     save_nlp_data_to_db,
     get_document_index_from_db,
+    get_frequency_table,
 )
 from src.analysis.context import get_contexts_for_lemma
 from src.analysis.matcher import classify_unique_words
@@ -58,6 +59,24 @@ def test_create_and_save_document(db):
     assert sorted(index["Marille"]) == [(0, 1), (1, 1)]
 
 
+def test_document_relationships_and_frequency(db):
+    doc = create_document(db, filename="AT-02.pdf", country="AT", year=2024, title="Test Doc")
+    save_nlp_data_to_db(db, doc.id, NLP_DATA)
+
+    # Проверка отношений и персистентности записей
+    sentences = db.query(Sentence).filter_by(document_id=doc.id).all()
+    assert len(sentences) == 2
+    assert sentences[0].document_id == doc.id
+
+    freq_table = get_frequency_table(db, doc.id)
+    assert len(freq_table) == 3
+    # Проверяем структуру частотной таблицы
+    lemma_counts = {row["lemma"]: row["count"] for row in freq_table}
+    assert lemma_counts["Marille"] == 2
+    assert lemma_counts["die"] == 2
+    assert lemma_counts["schmecken"] == 1
+
+
 def test_get_contexts_for_lemma(db):
     doc = create_document(db, filename="AT-02.pdf")
     save_nlp_data_to_db(db, doc.id, NLP_DATA)
@@ -81,3 +100,5 @@ def test_classify_unique_words(db):
     assert result["AT_matches"][0]["standard_de"] == "Aprikose"
     assert result["CH_matches"][0]["lemma"] == "Billett"
     assert result["unknown"] == ["Schweizerische"]
+
+
