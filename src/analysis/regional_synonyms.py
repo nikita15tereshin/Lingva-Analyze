@@ -9,6 +9,7 @@ from typing import Any, Callable
 import numpy as np
 
 from src.analysis.compare import find_unique_lemmas
+from src.analysis.llm import complete_once
 
 ALLOWED_POS = {"NOUN", "PROPN", "VERB", "ADJ"}
 

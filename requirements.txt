@@ -84,3 +84,6 @@ websockets==16.1.1
 wrapt==2.3.0
 playwright==1.55.0
 camoufox[geoip]==0.4.11
+openai
+openai
+openai

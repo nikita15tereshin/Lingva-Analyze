@@ -130,19 +130,29 @@ def compare_documents(db: Session, doc_a_id: int, doc_b_id: int) -> dict:
 
     dict_lookup = _load_approved_dictionary(db)
 
-    def _sample_with_ctx(lemmas: list[str], doc_id: int, limit: int = 12) -> list[dict]:
+    def _sample_with_ctx(lemmas: list[str], doc_id: int, index_map: dict, limit: int = 12) -> list[dict]:
         zwsp = "\u200b"
+        ranked = sorted(
+            lemmas,
+            key=lambda lem: (-len(index_map.get(lem) or []), lem.lower()),
+        )
         out: list[dict] = []
-        for lem in lemmas:
+        for lem in ranked:
             w = re.sub(
                 r"^[^A-Za-zÄÖÜäöüß-]+|[^A-Za-zÄÖÜäöüß-]+$",
                 "",
                 (lem or "").replace(zwsp, ""),
             ).strip("-")
-            if re.match(r"^[A-Za-zÄÖÜäöüß]{3,}(?:-[A-Za-zÄÖÜäöüß]{2,})?$", w):
+            if w.isupper():
+                continue
+            if re.match(r"^[A-Za-zÄÖÜäöüß]{4,}(?:-[A-Za-zÄÖÜäöüß]{2,})?$", w):
                 ctxs = get_contexts_for_lemma(db, lem, doc_id)
                 sentences = [c["target_sentence"] for c in ctxs[:2] if c.get("target_sentence")]
-                out.append({"lemma": w, "contexts": sentences})
+                out.append({
+                    "lemma": w,
+                    "freq": len(index_map.get(lem) or []),
+                    "contexts": sentences,
+                })
                 if len(out) >= limit:
                     break
         return out
@@ -164,7 +174,7 @@ def compare_documents(db: Session, doc_a_id: int, doc_b_id: int) -> dict:
         "unique_b_total": len(diff["unique_B"]),
         "unique_a_regional": _enrich_unique_lemmas(db, doc_a_id, diff["unique_A"], dict_lookup),
         "unique_b_regional": _enrich_unique_lemmas(db, doc_b_id, diff["unique_B"], dict_lookup),
-        "unique_a_sample": _sample_with_ctx(diff["unique_A"], doc_a_id),
-        "unique_b_sample": _sample_with_ctx(diff["unique_B"], doc_b_id),
         "semantic_candidates": _build_semantic_candidates(db, doc_a_id, doc_b_id, index_a, index_b, diff),
+        "unique_a_sample": _sample_with_ctx(diff["unique_A"], doc_a_id, index_a),
+        "unique_b_sample": _sample_with_ctx(diff["unique_B"], doc_b_id, index_b),
     }

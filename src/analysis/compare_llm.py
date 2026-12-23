@@ -108,6 +108,7 @@ def verify_compare_candidates(candidates: list[dict], limit: int = 5) -> list[di
         "Ты эксперт по региональным вариантам немецкого языка (DE, AT, CH).",
         "Проанализируй кандидатов и верни ТОЛЬКО валидный JSON-объект с ключом items.",
         "Если среди кандидатов из документа A (lemma_a) и документа B (lemma_b) есть региональные эквиваленты одного понятия (например, Aprikose и Marille, Bundeswehr и Bundesheer), ОБЪЕДИНИ их в один объект с kind='lexical_pair', заполнив оба поля lemma_a и lemma_b.",
+        "Поля concept, meaning и comment пиши строго на русском языке; немецкие слова в lemma_a, lemma_b, de_word, at_word, ch_word оставляй в оригинале.",
         "Каждый объект в items:",
         "- lemma_a: str",
         "- lemma_b: str",
