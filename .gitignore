@@ -1,24 +1,13 @@
-# Виртуальное окружение
-venv/
-.env
-.env.local
-
-# Кэш Python
 __pycache__/
 *.pyc
-*.pyo
-*.pyd
 
-# Логи и базы данных
-*.log
-*.sqlite3
+.env
+repomix-output.xml
+alembic.ini.save
+data/test*
+data/dictionaries/
+data/llm_settings.json
+
 *.db
-
-# Данные (PDF и прочее)
-data/
-!data/.gitkeep
-
-# IDE
-.idea/
-.vscode/
-*.swp
+*.bundle
+code_snapshot*.txt
