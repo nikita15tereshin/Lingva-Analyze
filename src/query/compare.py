@@ -70,7 +70,7 @@ def _build_semantic_candidates(
 
     records_a = _build_lemma_records_from_db(db, doc_a_id, diff["unique_A"], index_a)
     records_b = _build_lemma_records_from_db(db, doc_b_id, diff["unique_B"], index_b)
-    ranked = rank_semantic_candidates(embedder, records_a, records_b)
+    ranked = rank_semantic_candidates(embedder, records_a, records_b, min_llm_items=30, llm_ratio=0.15)
     return {**ranked, "embedder_available": True}
 
 
