@@ -122,3 +122,197 @@ def export_workbook_xlsx(db: Session) -> bytes:
                                   index=False)
 
     return buffer.getvalue()
+
+
+# --- Экспорт отчёта сравнения двух документов (compare_documents) в XLSX ---
+
+# Колонки листа «Найденные пары»: подтверждённые LLM-пары либо пул кандидатов.
+_COMPARE_LLM_PAIR_COLUMNS = [
+    "lemma_a", "lemma_b", "kind", "concept", "country", "meaning",
+    "confidence", "comment",
+]
+_COMPARE_POOL_PAIR_COLUMNS = [
+    "word_a", "word_b", "confidence", "cos", "source", "context_a", "context_b",
+]
+_COMPARE_REGIONAL_COLUMNS = [
+    "side", "lemma", "word_forms", "region", "meaning", "contexts",
+]
+_COMPARE_VOCABULARY_COLUMNS = [
+    "type", "lemma", "word_forms", "freq_a", "freq_b",
+]
+
+
+def _comparison_summary_rows(
+    compare_res: dict, llm_items: list[dict] | None,
+) -> list[dict]:
+    """Строки листа «Сводка»: метаданные документов и счётчики отчёта."""
+    doc_a = compare_res.get("doc_a") or {}
+    doc_b = compare_res.get("doc_b") or {}
+    regional_a = len(compare_res.get("unique_a_regional") or [])
+    regional_b = len(compare_res.get("unique_b_regional") or [])
+    confirmed_pairs = sum(
+        1
+        for item in (llm_items or [])
+        if isinstance(item, dict)
+        and (item.get("kind") or "").strip() != "other"
+    )
+    rows = [
+        ("Файл A", doc_a.get("filename") or ""),
+        ("Страна A", doc_a.get("country") or ""),
+        ("Код A", doc_a.get("external_code") or ""),
+        ("Файл B", doc_b.get("filename") or ""),
+        ("Страна B", doc_b.get("country") or ""),
+        ("Код B", doc_b.get("external_code") or ""),
+        ("Общих лемм", int(compare_res.get("shared_total") or 0)),
+        ("Уникальных лемм A", int(compare_res.get("unique_a_total") or 0)),
+        ("Уникальных лемм B", int(compare_res.get("unique_b_total") or 0)),
+        ("Регионализмов A", regional_a),
+        ("Регионализмов B", regional_b),
+        ("Регионализмов всего", regional_a + regional_b),
+        ("Подтверждённых LLM-пар", confirmed_pairs),
+    ]
+    return [{"Показатель": name, "Значение": value} for name, value in rows]
+
+
+def _comparison_pairs_rows(
+    compare_res: dict, llm_items: list[dict] | None,
+) -> list[dict]:
+    """Строки листа «Найденные пары».
+
+    Если llm_items переданы — подтверждённые LLM пары (kind != "other").
+    Иначе — кандидаты из semantic_candidates.llm_pool (vector_pair/rare_probe).
+    """
+    if llm_items is not None:
+        return [
+            {
+                "lemma_a": item.get("lemma_a") or "",
+                "lemma_b": item.get("lemma_b") or "",
+                "kind": item.get("kind") or "",
+                "concept": item.get("concept") or "",
+                "country": item.get("country") or "",
+                "meaning": item.get("meaning") or "",
+                "confidence": item.get("confidence", ""),
+                "comment": item.get("comment") or "",
+            }
+            for item in llm_items
+            if isinstance(item, dict)
+            and (item.get("kind") or "").strip() != "other"
+        ]
+
+    sem = compare_res.get("semantic_candidates") or {}
+    rows: list[dict] = []
+    for item in sem.get("llm_pool") or []:
+        if not isinstance(item, dict):
+            continue
+        kind = (item.get("kind") or "").strip()
+        if kind == "rare_probe":
+            # Как в build_candidate_payload: word -> word_a, nearest_in_a -> word_b
+            word_a = item.get("word") or ""
+            word_b = item.get("nearest_in_a") or ""
+        else:
+            word_a = item.get("word_a") or ""
+            word_b = item.get("word_b") or ""
+        rows.append({
+            "word_a": word_a,
+            "word_b": word_b,
+            "confidence": item.get("confidence", ""),
+            "cos": item.get("cos", ""),
+            "source": item.get("source") or kind,
+            "context_a": item.get("context_a") or item.get("context") or "",
+            "context_b": item.get("context_b") or "",
+        })
+    return rows
+
+
+def _comparison_regional_rows(compare_res: dict) -> list[dict]:
+    """Строки листа «Регионализмы»: unique_a_regional + unique_b_regional."""
+    rows: list[dict] = []
+    for side, key in (("A", "unique_a_regional"), ("B", "unique_b_regional")):
+        for item in compare_res.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            rows.append({
+                "side": side,
+                "lemma": item.get("lemma") or "",
+                "word_forms": ", ".join(item.get("word_forms") or []),
+                "region": item.get("region") or "",
+                "meaning": item.get("meaning") or "",
+                "contexts": " | ".join(item.get("contexts") or []),
+            })
+    return rows
+
+
+def _comparison_vocabulary_rows(compare_res: dict) -> list[dict]:
+    """Строки листа «Общая и уникальная лексика»: shared_vocabulary + сэмплы."""
+    rows: list[dict] = []
+    for item in compare_res.get("shared_vocabulary") or []:
+        if not isinstance(item, dict):
+            continue
+        forms = list(item.get("word_forms_a") or [])
+        for form in item.get("word_forms_b") or []:
+            if form not in forms:
+                forms.append(form)
+        rows.append({
+            "type": "shared",
+            "lemma": item.get("lemma") or "",
+            "word_forms": ", ".join(forms),
+            "freq_a": item.get("freq_a", 0),
+            "freq_b": item.get("freq_b", 0),
+        })
+    for vocab_type, key in (("unique_A", "unique_a_sample"), ("unique_B", "unique_b_sample")):
+        for item in compare_res.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            freq = item.get("freq", 0)
+            rows.append({
+                "type": vocab_type,
+                "lemma": item.get("lemma") or "",
+                "word_forms": ", ".join(item.get("word_forms") or []),
+                "freq_a": freq if vocab_type == "unique_A" else 0,
+                "freq_b": freq if vocab_type == "unique_B" else 0,
+            })
+    return rows
+
+
+def export_comparison_xlsx(compare_res: dict, llm_items: list[dict] | None = None) -> bytes:
+    """Книга XLSX по результату compare_documents() (отчёт сравнения документов).
+
+    Листы:
+    1) «Сводка» — метаданные документов A/B, число общих/уникальных лемм,
+       найденных регионализмов и подтверждённых LLM-пар;
+    2) «Найденные пары» — подтверждённые LLM-пары (если llm_items переданы,
+       kind != "other") либо кандидаты semantic_candidates.llm_pool;
+    3) «Регионализмы» — unique_a_regional + unique_b_regional (side = A/B);
+    4) «Общая и уникальная лексика» — shared_vocabulary + сэмплы уникальной.
+
+    Пустые списки не роняют экспорт: лист создаётся с одними заголовками.
+    """
+    compare_res = compare_res or {}
+    buffer = io.BytesIO()
+
+    with pd.ExcelWriter(buffer, engine="xlsxwriter") as writer:
+        pd.DataFrame(
+            _comparison_summary_rows(compare_res, llm_items),
+            columns=["Показатель", "Значение"],
+        ).to_excel(writer, sheet_name="Сводка", index=False)
+
+        pair_columns = (
+            _COMPARE_LLM_PAIR_COLUMNS if llm_items is not None
+            else _COMPARE_POOL_PAIR_COLUMNS
+        )
+        pd.DataFrame(
+            _comparison_pairs_rows(compare_res, llm_items),
+            columns=pair_columns,
+        ).to_excel(writer, sheet_name="Найденные пары", index=False)
+
+        pd.DataFrame(
+            _comparison_regional_rows(compare_res),
+            columns=_COMPARE_REGIONAL_COLUMNS,
+        ).to_excel(writer, sheet_name="Регионализмы", index=False)
+
+        pd.DataFrame(
+            _comparison_vocabulary_rows(compare_res),
+            columns=_COMPARE_VOCABULARY_COLUMNS,
+        ).to_excel(writer, sheet_name="Общая и уникальная лексика", index=False)
+
+    return buffer.getvalue()

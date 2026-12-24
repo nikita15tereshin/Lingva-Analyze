@@ -174,21 +174,28 @@ def rank_semantic_candidates(
     # Слово и контекст кодируются раздельно: чистая лексическая близость
     # (лемма vs лемма) не размывается предложением, а контекст входит
     # отдельным слагаемым с весом (1 - word_weight).
-    emb_word_a = np.asarray(
-        embedder.encode(cand_a, normalize_embeddings=True, show_progress_bar=False)
-    )
-    emb_word_b = np.asarray(
-        embedder.encode(cand_b, normalize_embeddings=True, show_progress_bar=False)
-    )
-    emb_ctx_a = np.asarray(
-        embedder.encode(prompts_a, normalize_embeddings=True, show_progress_bar=False)
-    )
-    emb_ctx_b = np.asarray(
-        embedder.encode(prompts_b, normalize_embeddings=True, show_progress_bar=False)
-    )
-
+    # Кодируем только тот канал, который реально участвует в скоринге:
+    # при weight == 0.0 чистые леммы (cand_a/cand_b) не эмбеддим,
+    # при weight == 1.0 не эмбеддим контекстные промпты.
     weight = min(max(float(word_weight), 0.0), 1.0)
-    sim = weight * (emb_word_a @ emb_word_b.T) + (1.0 - weight) * (emb_ctx_a @ emb_ctx_b.T)
+    sim = None
+    if weight > 0.0:
+        emb_word_a = np.asarray(
+            embedder.encode(cand_a, normalize_embeddings=True, show_progress_bar=False)
+        )
+        emb_word_b = np.asarray(
+            embedder.encode(cand_b, normalize_embeddings=True, show_progress_bar=False)
+        )
+        sim = weight * (emb_word_a @ emb_word_b.T)
+    if weight < 1.0:
+        emb_ctx_a = np.asarray(
+            embedder.encode(prompts_a, normalize_embeddings=True, show_progress_bar=False)
+        )
+        emb_ctx_b = np.asarray(
+            embedder.encode(prompts_b, normalize_embeddings=True, show_progress_bar=False)
+        )
+        ctx_sim = (1.0 - weight) * (emb_ctx_a @ emb_ctx_b.T)
+        sim = ctx_sim if sim is None else sim + ctx_sim
 
     # Матрица POS-совместимости: несовместимые пары (например, NOUN ~ VERB)
     # маскируются, чтобы не перехватывать чужих партнёров.

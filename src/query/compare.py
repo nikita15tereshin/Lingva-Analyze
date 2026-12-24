@@ -14,6 +14,10 @@ _EMBEDDER_LOADED = False
 
 # Размер чанка лемм для батчевых IN-запросов (лимит bind-параметров SQLite).
 _LEMMA_BATCH_SIZE = 500
+# Сколько уникальных исходных словоформ леммы собирать (в порядке появления).
+_WORD_FORMS_LIMIT = 5
+# Лимит топа общей лексики в shared_vocabulary.
+_SHARED_VOCABULARY_LIMIT = 100
 # Заглушка POS для документов без разметки (Token.pos default в models.py).
 _POS_FALLBACK = "_"
 # Семантический пул: полнозначные части речи + fallback без разметки.
@@ -43,17 +47,20 @@ def _batch_contexts_for_lemmas(
     doc_id: int,
     lemmas: list[str],
     max_contexts: int = 2,
+    include_contexts: bool = True,
 ) -> dict[str, dict]:
     """
-    Батчевый сбор контекстов и POS для списка лемм без N+1.
+    Батчевый сбор контекстов, POS и исходных словоформ для списка лемм без N+1.
 
     На каждый чанк лемм выполняется 2 SQL-запроса:
     1) вхождения лемм документа (Token + LexicalIndex + Sentence);
-    2) тексты нужных предложений (Sentence).
+    2) тексты нужных предложений (Sentence) — только при include_contexts.
 
-    Возвращает {lemma: {"contexts": [sentence_text, ...], "pos": [POS, ...]}},
+    Возвращает {lemma: {"contexts": [...], "pos": [...], "word_forms": [...]}},
     где contexts — до max_contexts предложений в порядке появления леммы
-    в документе, pos — части речи всех вхождений леммы в документе.
+    в документе, pos — части речи всех вхождений леммы в документе,
+    word_forms — до _WORD_FORMS_LIMIT уникальных исходных словоформ
+    (LexicalIndex.word_form) в порядке появления в документе.
     """
     result: dict[str, dict] = {}
     unique_lemmas = [lemma for lemma in dict.fromkeys(lemmas or []) if lemma]
@@ -63,7 +70,12 @@ def _batch_contexts_for_lemmas(
     for start in range(0, len(unique_lemmas), _LEMMA_BATCH_SIZE):
         chunk = unique_lemmas[start:start + _LEMMA_BATCH_SIZE]
         occurrences = (
-            db.query(Token.lemma, Token.pos, Sentence.sentence_number)
+            db.query(
+                Token.lemma,
+                Token.pos,
+                Sentence.sentence_number,
+                LexicalIndex.word_form,
+            )
             .join(LexicalIndex, LexicalIndex.token_id == Token.id)
             .join(Sentence, LexicalIndex.sentence_id == Sentence.id)
             .filter(
@@ -75,14 +87,23 @@ def _batch_contexts_for_lemmas(
         )
 
         occurrences_by_lemma: dict[str, list[tuple[int, str]]] = {}
-        for lemma, pos, sent_num in occurrences:
+        word_forms_by_lemma: dict[str, list[str]] = {}
+        for lemma, pos, sent_num, word_form in occurrences:
             occurrences_by_lemma.setdefault(lemma, []).append((sent_num, pos))
+            forms = word_forms_by_lemma.setdefault(lemma, [])
+            if (
+                word_form
+                and word_form not in forms
+                and len(forms) < _WORD_FORMS_LIMIT
+            ):
+                forms.append(word_form)
 
         needed_numbers: set[int] = set()
-        for occ_list in occurrences_by_lemma.values():
-            needed_numbers.update(
-                sent_num for sent_num, _ in occ_list[:max_contexts]
-            )
+        if include_contexts:
+            for occ_list in occurrences_by_lemma.values():
+                needed_numbers.update(
+                    sent_num for sent_num, _ in occ_list[:max_contexts]
+                )
 
         texts_by_number: dict[int, str] = {}
         if needed_numbers:
@@ -100,13 +121,17 @@ def _batch_contexts_for_lemmas(
 
         for lemma in chunk:
             occ_list = occurrences_by_lemma.get(lemma) or []
-            result[lemma] = {
-                "contexts": [
+            contexts: list[str] = []
+            if include_contexts:
+                contexts = [
                     texts_by_number[sent_num]
                     for sent_num, _ in occ_list[:max_contexts]
                     if sent_num in texts_by_number
-                ],
+                ]
+            result[lemma] = {
+                "contexts": contexts,
                 "pos": [pos for _, pos in occ_list if pos],
+                "word_forms": list(word_forms_by_lemma.get(lemma) or []),
             }
 
     return result
@@ -325,6 +350,7 @@ def _enrich_unique_lemmas(
         entry = contexts_map.get(lemma) or {}
         items.append({
             "lemma": lemma,
+            "word_forms": list(entry.get("word_forms") or []),
             "region": info["region"],
             "meaning": info["meaning"],
             "contexts": list(entry.get("contexts") or []),
@@ -367,10 +393,65 @@ def _sample_with_ctx(
         sentences = [text for text in (entry.get("contexts") or [])[:2] if text]
         out.append({
             "lemma": w,
+            "word_forms": list(entry.get("word_forms") or []),
             "freq": len(index_map.get(lem) or []),
             "contexts": sentences,
         })
     return out
+
+
+def _collect_shared_vocabulary(
+    db: Session,
+    doc_a_id: int,
+    doc_b_id: int,
+    index_a: dict,
+    index_b: dict,
+    limit: int = _SHARED_VOCABULARY_LIMIT,
+) -> list[dict]:
+    """Топ общих полнозначных лемм двух документов по сумме частот.
+
+    Кандидаты — set(index_a) & set(index_b), фильтр по _SEMANTIC_POOL_POS,
+    сортировка по убыванию freq_a + freq_b (при равенстве — по алфавиту),
+    лимит limit. Словоформы и POS берутся батчево без контекстов.
+    """
+    shared_lemmas = sorted(
+        (lemma for lemma in (set(index_a) & set(index_b)) if lemma),
+        key=lambda lem: (
+            -(len(index_a.get(lem) or []) + len(index_b.get(lem) or [])),
+            lem.lower(),
+        ),
+    )
+    if not shared_lemmas:
+        return []
+
+    info_a = _batch_contexts_for_lemmas(
+        db, doc_a_id, shared_lemmas, include_contexts=False,
+    )
+    info_b = _batch_contexts_for_lemmas(
+        db, doc_b_id, shared_lemmas, include_contexts=False,
+    )
+
+    rows: list[dict] = []
+    for lemma in shared_lemmas:
+        entry_a = info_a.get(lemma) or {}
+        entry_b = info_b.get(lemma) or {}
+        pos = (
+            _pick_semantic_pos(entry_a.get("pos") or [])
+            or _pick_semantic_pos(entry_b.get("pos") or [])
+        )
+        if pos is None:
+            continue  # POS вне семантического пула (служебные части речи и т.п.)
+        rows.append({
+            "lemma": lemma,
+            "pos": pos,
+            "freq_a": len(index_a.get(lemma) or []),
+            "freq_b": len(index_b.get(lemma) or []),
+            "word_forms_a": list(entry_a.get("word_forms") or []),
+            "word_forms_b": list(entry_b.get("word_forms") or []),
+        })
+        if len(rows) >= limit:
+            break
+    return rows
 
 
 def compare_documents(db: Session, doc_a_id: int, doc_b_id: int) -> dict:
@@ -384,6 +465,7 @@ def compare_documents(db: Session, doc_a_id: int, doc_b_id: int) -> dict:
     index_a = get_document_index_from_db(db, doc_a_id)
     index_b = get_document_index_from_db(db, doc_b_id)
     diff = find_unique_lemmas(index_a, index_b)
+    shared_lemmas = set(index_a) & set(index_b)
 
     dict_lookup = _load_approved_dictionary(db)
 
@@ -402,6 +484,10 @@ def compare_documents(db: Session, doc_a_id: int, doc_b_id: int) -> dict:
         },
         "unique_a_total": len(diff["unique_A"]),
         "unique_b_total": len(diff["unique_B"]),
+        "shared_total": len(shared_lemmas),
+        "shared_vocabulary": _collect_shared_vocabulary(
+            db, doc_a_id, doc_b_id, index_a, index_b,
+        ),
         "unique_a_regional": _enrich_unique_lemmas(db, doc_a_id, diff["unique_A"], dict_lookup),
         "unique_b_regional": _enrich_unique_lemmas(db, doc_b_id, diff["unique_B"], dict_lookup),
         "semantic_candidates": _build_semantic_candidates(

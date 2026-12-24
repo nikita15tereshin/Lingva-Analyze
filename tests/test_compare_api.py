@@ -1,5 +1,9 @@
 # Тесты Вехи 3: сравнение двух документов и эндпоинт POST /api/compare.
 
+import io
+import re
+import zipfile
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -10,6 +14,9 @@ from src.api import main as api_main
 from src.db.crud import create_document, save_nlp_data_to_db
 from src.db.models import Base, DictionaryEntry, RegionalWord
 from src.query.compare import compare_documents
+from src.query.export import export_comparison_xlsx
+
+_COMPARISON_SHEETS = {"Сводка", "Найденные пары", "Регионализмы", "Общая и уникальная лексика"}
 
 
 @pytest.fixture()
@@ -76,6 +83,150 @@ def test_compare_documents_filters_approved_and_returns_contexts(db_session):
     assert len(res["unique_b_regional"]) == 1
     assert res["unique_b_regional"][0]["lemma"] == "Billett"
     assert res["unique_b_regional"][0]["meaning"] == "Fahrkarte"
+
+
+def _xlsx_sheet_names(data: bytes) -> set[str]:
+    """Имена листов книги XLSX (читаем xl/workbook.xml из zip без openpyxl)."""
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        workbook = zf.read("xl/workbook.xml").decode("utf-8")
+    return set(re.findall(r'<sheet[^>]*name="([^"]+)"', workbook))
+
+
+def _xlsx_shared_strings(data: bytes) -> str:
+    """Таблица строк книги XLSX (все текстовые значения ячеек)."""
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        return zf.read("xl/sharedStrings.xml").decode("utf-8")
+
+
+def test_compare_documents_shared_vocabulary_and_word_forms(db_session):
+    db, _ = db_session
+    doc_a = create_document(db, filename="AT-02.pdf", country="AT", external_code="AT-02")
+    doc_b = create_document(db, filename="CH-02.pdf", country="CH", external_code="CH-02")
+
+    save_nlp_data_to_db(db, doc_a.id, {
+        "sentences": [
+            {
+                "sent_id": 0,
+                "tokens": [
+                    {"word": "Der", "lemma": "der", "pos": "DET"},
+                    {"word": "Vertrag", "lemma": "Vertrag", "pos": "NOUN"},
+                    {"word": "Marille", "lemma": "Marille", "pos": "NOUN"},
+                ],
+            },
+            {
+                "sent_id": 1,
+                "tokens": [
+                    {"word": "Verträge", "lemma": "Vertrag", "pos": "NOUN"},
+                    {"word": "Test", "lemma": "Test", "pos": "NOUN"},
+                    {"word": "Tests", "lemma": "Test", "pos": "NOUN"},
+                    {"word": "Teste", "lemma": "Test", "pos": "NOUN"},
+                    {"word": "Testen", "lemma": "Test", "pos": "NOUN"},
+                    {"word": "Testens", "lemma": "Test", "pos": "NOUN"},
+                    {"word": "Testes", "lemma": "Test", "pos": "NOUN"},
+                ],
+            },
+        ]
+    })
+    save_nlp_data_to_db(db, doc_b.id, {
+        "sentences": [
+            {
+                "sent_id": 0,
+                "tokens": [
+                    {"word": "Der", "lemma": "der", "pos": "DET"},
+                    {"word": "Vertrag", "lemma": "Vertrag", "pos": "NOUN"},
+                    {"word": "Billett", "lemma": "Billett", "pos": "NOUN"},
+                ],
+            }
+        ]
+    })
+    db.add(RegionalWord(lemma="Marille", region="AT", standard_de="Aprikose"))
+    db.add(RegionalWord(lemma="Billett", region="CH", standard_de="Fahrkarte"))
+    db.commit()
+
+    res = compare_documents(db, doc_a.id, doc_b.id)
+
+    # Общие леммы: der (DET) + Vertrag (NOUN); в shared_vocabulary только полнозначные
+    assert res["shared_total"] == 2
+    assert [it["lemma"] for it in res["shared_vocabulary"]] == ["Vertrag"]
+    shared = res["shared_vocabulary"][0]
+    assert shared["pos"] == "NOUN"
+    assert shared["freq_a"] == 2
+    assert shared["freq_b"] == 1
+    assert shared["word_forms_a"] == ["Vertrag", "Verträge"]
+    assert shared["word_forms_b"] == ["Vertrag"]
+
+    # word_forms в сэмплах уникальной лексики: уникальные формы, не больше 5
+    sample_a = {it["lemma"]: it for it in res["unique_a_sample"]}
+    assert sample_a["Test"]["word_forms"] == [
+        "Test", "Tests", "Teste", "Testen", "Testens",
+    ]
+    assert sample_a["Marille"]["word_forms"] == ["Marille"]
+    sample_b = {it["lemma"]: it for it in res["unique_b_sample"]}
+    assert sample_b["Billett"]["word_forms"] == ["Billett"]
+
+    # word_forms в регионализмах обеих сторон
+    assert res["unique_a_regional"][0]["lemma"] == "Marille"
+    assert res["unique_a_regional"][0]["word_forms"] == ["Marille"]
+    assert res["unique_b_regional"][0]["lemma"] == "Billett"
+    assert res["unique_b_regional"][0]["word_forms"] == ["Billett"]
+
+
+def test_export_comparison_xlsx_with_and_without_llm_items(db_session):
+    db, _ = db_session
+    doc_a, doc_b = _seed_two_docs(db)
+    res = compare_documents(db, doc_a.id, doc_b.id)
+
+    llm_items = [
+        {
+            "lemma_a": "Marille",
+            "lemma_b": "Billett",
+            "kind": "lexical_pair",
+            "concept": "плод",
+            "country": "AT",
+            "meaning": "плод абрикоса",
+            "confidence": 0.9,
+            "comment": "LLM-пара-маркер",
+        },
+        {
+            "lemma_a": "Velo",
+            "lemma_b": "",
+            "kind": "other",
+            "concept": "",
+            "country": "CH",
+            "meaning": "",
+            "confidence": 0.1,
+            "comment": "шум-должен-быть-отфильтрован",
+        },
+    ]
+
+    # С llm_items: фильтр kind != "other", колонки LLM-пар
+    data_llm = export_comparison_xlsx(res, llm_items=llm_items)
+    assert data_llm[:2] == b"PK"
+    assert _COMPARISON_SHEETS <= _xlsx_sheet_names(data_llm)
+    strings_llm = _xlsx_shared_strings(data_llm)
+    assert "lemma_a" in strings_llm
+    assert "LLM-пара-маркер" in strings_llm
+    assert "шум-должен-быть-отфильтрован" not in strings_llm
+
+    # Без llm_items: пары из semantic_candidates.llm_pool
+    data_pool = export_comparison_xlsx(res)
+    assert data_pool[:2] == b"PK"
+    assert _COMPARISON_SHEETS <= _xlsx_sheet_names(data_pool)
+    strings_pool = _xlsx_shared_strings(data_pool)
+    assert "word_a" in strings_pool
+    assert "Marille" in strings_pool
+
+    # Пустые списки: книга валидна и содержит все 4 листа с заголовками
+    data_empty = export_comparison_xlsx({})
+    assert data_empty[:2] == b"PK"
+    assert _COMPARISON_SHEETS <= _xlsx_sheet_names(data_empty)
+    assert "word_a" in _xlsx_shared_strings(data_empty)
+
+    # Пустые llm_items: лист «Найденные пары» с заголовками LLM-ветки
+    data_empty_llm = export_comparison_xlsx({}, llm_items=[])
+    assert data_empty_llm[:2] == b"PK"
+    assert _COMPARISON_SHEETS <= _xlsx_sheet_names(data_empty_llm)
+    assert "lemma_a" in _xlsx_shared_strings(data_empty_llm)
 
 
 def test_api_compare_endpoint(db_session, monkeypatch):
