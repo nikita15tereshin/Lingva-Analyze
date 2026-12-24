@@ -729,3 +729,37 @@ def test_export_function_words_sheet_and_counter():
     summary = list(wb["Сводка"].iter_rows(values_only=True))
     smap = {r[0]: r[1] for r in summary[1:]}
     assert smap["Служебных слов/аббревиатур"] == 2
+
+
+def test_export_selfcheck_and_source_binding():
+    """T11: самопроверка счётчиков и QA для строк без привязки к источнику."""
+    from openpyxl import load_workbook
+
+    res = {
+        "doc_a": {"filename": "A.pdf", "country": "DE"},
+        "doc_b": {"filename": "B.pdf", "country": "CH"},
+        "unique_b_regional": [
+            {"lemma": "Billett", "region": "CH", "meaning": "Fahrkarte",
+             "contexts": []},
+        ],
+    }
+    llm_items = [
+        {"lemma_a": "Verstoß", "lemma_b": "Widerhandlung",
+         "kind": "lexical_pair", "relation_type": "functional_equivalent",
+         "context_a": "", "context_b": ""},
+    ]
+    data = export_comparison_xlsx(res, llm_items=llm_items)
+    wb = load_workbook(io.BytesIO(data))
+    summary = list(wb["Сводка"].iter_rows(values_only=True))
+    smap = {r[0]: r[1] for r in summary[1:]}
+    assert smap["Самопроверка"] == "OK"
+    assert smap["Без привязки к источнику (QA)"] >= 1
+
+    qa = list(wb["QA_Rejects"].iter_rows(values_only=True))
+    headers = list(qa[0])
+    reasons = [r[headers.index("reason")] for r in qa[1:]]
+    assert any("нет привязки к источнику" in str(x) for x in reasons)
+
+    # Счётчик пар совпадает с фактическим числом строк листа
+    pairs_sheet = list(wb["Найденные пары"].iter_rows(values_only=True))
+    assert smap["Пар A ↔ B"] == len(pairs_sheet) - 1

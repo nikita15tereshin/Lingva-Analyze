@@ -130,6 +130,7 @@ def test_export_triple_xlsx_structure(db_session):
     assert smap["Строк матрицы"] == res["matrix_total"]
     assert smap["DE: файл"] == "DE.pdf"
     assert smap["Лексика: shared_all_3"] == res["vocabulary_counts"]["shared_all_3"]
+    assert smap["Самопроверка"] == "OK"
     mx = list(wb["Матрица соответствий"].iter_rows(values_only=True))
     headers = list(mx[0])
     for col in ("relation_type", "concept", "de_word", "ch_word", "at_word"):

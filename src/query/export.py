@@ -600,6 +600,53 @@ def _comparison_vocabulary_rows(compare_res: dict) -> list[dict]:
     return rows
 
 
+_SELFCHECK_LABEL = "Самопроверка"
+
+
+def _selfcheck_status(mismatches: list[str]) -> str:
+    """Итог самопроверки: 'OK' либо перечисление расхождений (T11)."""
+    return "OK" if not mismatches else "ОШИБКИ: " + "; ".join(mismatches)
+
+
+def _selfcheck_mismatches(summary_rows: list[dict], expected: dict) -> list[str]:
+    """Расхождения «Сводка vs фактические строки листов» (T11)."""
+    summary_map = {row.get("Показатель"): row.get("Значение") for row in summary_rows}
+    return [
+        f"{name}: сводка={summary_map.get(name)!r} != лист={count!r}"
+        for name, count in expected.items()
+        if summary_map.get(name) != count
+    ]
+
+
+def _missing_source_rows(pairs_rows: list[dict], regional_rows: list[dict]) -> list[dict]:
+    """Пары/регионализмы без привязки к источнику (нет цитаты) -> QA (T11)."""
+    rows: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _add(kind: str, lemma: str) -> None:
+        key = (kind, (lemma or "").lower())
+        if key in seen or not lemma:
+            return
+        seen.add(key)
+        rows.append({
+            "source": kind,
+            "lemma": _clean_text(lemma),
+            "reason": "нет привязки к источнику (контекст/цитата)",
+            "detail": "",
+        })
+
+    for row in pairs_rows or []:
+        if row.get("context_a") or row.get("context_b"):
+            continue
+        lemma = f"{row.get('lemma_a') or ''}/{row.get('lemma_b') or ''}".strip("/")
+        _add("pair", lemma)
+    for row in regional_rows or []:
+        if row.get("contexts"):
+            continue
+        _add("regional", row.get("lemma") or "")
+    return rows
+
+
 def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
     """Книга XLSX по результату compare_documents() (отчёт сравнения документов).
 
@@ -618,47 +665,65 @@ def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
     Пустые списки не роняют экспорт: лист создаётся с одними заголовками.
     """
     compare_res = compare_res or {}
-    buffer = io.BytesIO()
+    pairs_rows = _comparison_pairs_rows(compare_res, llm_items)
+    exact_rows = _comparison_exact_rows(compare_res)
+    ortho_rows = _comparison_ortho_rows(compare_res)
+    regional_rows = _comparison_regional_rows(compare_res, llm_items)
+    vocab_rows = _comparison_vocabulary_rows(compare_res)
+    function_rows = _comparison_function_rows(compare_res)
+    qa_rows = _comparison_qa_reject_rows(compare_res, llm_items)
 
+    # T11: пары/регионализмы без цитаты-контекста уходят в QA_Rejects.
+    unbound_rows = _missing_source_rows(pairs_rows, regional_rows)
+    if unbound_rows:
+        qa_rows = list(qa_rows) + unbound_rows
+
+    # T11: самопроверка счётчиков «Сводки» против фактических строк листов.
+    summary_rows = list(_comparison_summary_rows(compare_res, llm_items))
+    summary_rows.append(
+        {"Показатель": "Без привязки к источнику (QA)",
+         "Значение": len(unbound_rows)}
+    )
+    regional_nondept = sum(
+        1 for row in regional_rows if row.get("layer") != LAYER_DEPARTMENTAL
+    )
+    mismatches = _selfcheck_mismatches(summary_rows, {
+        "Пар A ↔ B": len(pairs_rows),
+        "Общих терминов (EXACT_MATCH)": len(exact_rows),
+        "Орфографических пар (ß ↔ ss)": len(ortho_rows),
+        "Служебных слов/аббревиатур": len(function_rows),
+        "Регионализмов всего": regional_nondept,
+        "Без привязки к источнику (QA)": len(unbound_rows),
+    })
+    summary_rows.append(
+        {"Показатель": _SELFCHECK_LABEL, "Значение": _selfcheck_status(mismatches)}
+    )
+
+    buffer = io.BytesIO()
     with pd.ExcelWriter(buffer, engine="xlsxwriter") as writer:
         pd.DataFrame(
-            _comparison_summary_rows(compare_res, llm_items),
-            columns=["Показатель", "Значение"],
+            summary_rows, columns=["Показатель", "Значение"],
         ).to_excel(writer, sheet_name="Сводка", index=False)
-
         pd.DataFrame(
-            _comparison_pairs_rows(compare_res, llm_items),
-            columns=_COMPARE_LLM_PAIR_COLUMNS,
+            pairs_rows, columns=_COMPARE_LLM_PAIR_COLUMNS,
         ).to_excel(writer, sheet_name="Найденные пары", index=False)
-
         pd.DataFrame(
-            _comparison_ortho_rows(compare_res),
-            columns=_COMPARE_ORTHO_COLUMNS,
+            ortho_rows, columns=_COMPARE_ORTHO_COLUMNS,
         ).to_excel(writer, sheet_name="Орфография", index=False)
-
         pd.DataFrame(
-            _comparison_regional_rows(compare_res, llm_items),
-            columns=_COMPARE_REGIONAL_COLUMNS,
+            regional_rows, columns=_COMPARE_REGIONAL_COLUMNS,
         ).to_excel(writer, sheet_name="Регионализмы", index=False)
-
         pd.DataFrame(
-            _comparison_vocabulary_rows(compare_res),
-            columns=_COMPARE_VOCABULARY_COLUMNS,
+            vocab_rows, columns=_COMPARE_VOCABULARY_COLUMNS,
         ).to_excel(writer, sheet_name="Общая и уникальная лексика", index=False)
-
         pd.DataFrame(
-            _comparison_exact_rows(compare_res),
-            columns=_COMPARE_EXACT_COLUMNS,
+            exact_rows, columns=_COMPARE_EXACT_COLUMNS,
         ).to_excel(writer, sheet_name="Общие термины (EXACT_MATCH)", index=False)
-
         pd.DataFrame(
-            _comparison_function_rows(compare_res),
-            columns=_COMPARE_FUNCTION_COLUMNS,
+            function_rows, columns=_COMPARE_FUNCTION_COLUMNS,
         ).to_excel(writer, sheet_name="Служебные слова и аббревиатуры", index=False)
-
         pd.DataFrame(
-            _comparison_qa_reject_rows(compare_res, llm_items),
-            columns=_COMPARE_QA_COLUMNS,
+            qa_rows, columns=_COMPARE_QA_COLUMNS,
         ).to_excel(writer, sheet_name="QA_Rejects", index=False)
 
     return buffer.getvalue()
@@ -726,18 +791,35 @@ def export_triple_xlsx(triple_res: dict) -> bytes:
     from src.query.compare_triple import TRIPLE_MATRIX_COLUMNS
 
     triple_res = triple_res or {}
+    matrix_rows = _triple_matrix_rows(triple_res)
+    vocab_rows = _triple_vocab_rows(triple_res)
+    summary_rows = list(_triple_summary_rows(triple_res))
+
+    # T11: строки без привязки (ни один вариант не присутствует) + самопроверка.
+    unbound = sum(
+        1 for row in matrix_rows
+        if not (row.get("present_de") or row.get("present_ch") or row.get("present_at"))
+    )
+    summary_rows.append(
+        {"Показатель": "Строк без привязки (нет варианта)", "Значение": unbound}
+    )
+    mismatches = _selfcheck_mismatches(summary_rows, {
+        "Строк матрицы": len(matrix_rows),
+        "Строк без привязки (нет варианта)": unbound,
+    })
+    summary_rows.append(
+        {"Показатель": _SELFCHECK_LABEL, "Значение": _selfcheck_status(mismatches)}
+    )
+
     buffer = io.BytesIO()
     with pd.ExcelWriter(buffer, engine="xlsxwriter") as writer:
         pd.DataFrame(
-            _triple_summary_rows(triple_res),
-            columns=["Показатель", "Значение"],
+            summary_rows, columns=["Показатель", "Значение"],
         ).to_excel(writer, sheet_name="Сводка", index=False)
         pd.DataFrame(
-            _triple_matrix_rows(triple_res),
-            columns=TRIPLE_MATRIX_COLUMNS,
+            matrix_rows, columns=TRIPLE_MATRIX_COLUMNS,
         ).to_excel(writer, sheet_name="Матрица соответствий", index=False)
         pd.DataFrame(
-            _triple_vocab_rows(triple_res),
-            columns=["group", "lemma"],
+            vocab_rows, columns=["group", "lemma"],
         ).to_excel(writer, sheet_name="Общая и уникальная лексика", index=False)
     return buffer.getvalue()
