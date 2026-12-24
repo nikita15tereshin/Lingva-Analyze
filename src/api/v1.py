@@ -250,6 +250,56 @@ async def export_compare_v1(run_id: str):
     )
 
 
+# --- Тройное сравнение DE/CH/AT (T9) ---------------------------------------
+
+class TripleComparePayload(BaseModel):
+    de_doc_id: int | None = None
+    ch_doc_id: int | None = None
+    at_doc_id: int | None = None
+
+
+@router.post("/compare/triple")
+async def compare_triple_v1(payload: TripleComparePayload):
+    """Тройное сравнение DE/CH/AT: матрица соответствий + метаданные (T9)."""
+    from src.query.compare_triple import compare_documents_triple
+
+    if not any((payload.de_doc_id, payload.ch_doc_id, payload.at_doc_id)):
+        raise HTTPException(400, "Укажите хотя бы один документ (de/ch/at)")
+    db = SessionLocal()
+    try:
+        try:
+            res = compare_documents_triple(
+                db, payload.de_doc_id, payload.ch_doc_id, payload.at_doc_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(404, str(exc))
+    finally:
+        db.close()
+    p_hash = f"triple:{payload.de_doc_id}:{payload.ch_doc_id}:{payload.at_doc_id}"
+    run_id = uuid.uuid4().hex
+    comparison_cache.put_comparison(run_id, res, None, p_hash)
+    return {"run_id": run_id, "params_hash": p_hash, "triple": res}
+
+
+@router.get("/compare/triple/{run_id}/export.xlsx")
+async def export_compare_triple_v1(run_id: str):
+    """XLSX-отчёт тройного сравнения из кэша (T9)."""
+    from src.query.export import export_triple_xlsx
+
+    entry = comparison_cache.get_comparison(run_id)
+    if entry is None:
+        raise HTTPException(404, "Результат тройного сравнения не найден или истёк (кэш)")
+    data = export_triple_xlsx(entry.res)
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition":
+                f'attachment; filename="triple_{run_id[:8]}.xlsx"'
+        },
+    )
+
+
 class CompareSavePayload(BaseModel):
     run_id: str
     items: list[dict] | None = None

@@ -662,3 +662,66 @@ def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
         ).to_excel(writer, sheet_name="QA_Rejects", index=False)
 
     return buffer.getvalue()
+
+
+# --- Экспорт тройного сравнения DE/CH/AT (T9) -------------------------------
+
+def _triple_summary_rows(triple_res: dict) -> list[dict]:
+    """Строки листа «Сводка» тройного сравнения: варианты, объём, пороги."""
+    rows: list[tuple[str, object]] = []
+    variants = triple_res.get("variants") or {}
+    for code in ("DE", "CH", "AT"):
+        info = variants.get(code)
+        if not info:
+            rows.append((f"{code}: документ", "не задан"))
+            continue
+        rows.append((f"{code}: файл", info.get("filename") or ""))
+        rows.append((f"{code}: код", info.get("external_code") or ""))
+        rows.append((f"{code}: лемм", info.get("lemmas", 0)))
+        rows.append((f"{code}: токенов", info.get("tokens", 0)))
+        rows.append((f"{code}: предложений", info.get("sentences", 0)))
+        rows.append((f"{code}: страниц", info.get("pages", 0)))
+    for name, value in (triple_res.get("thresholds") or {}).items():
+        rows.append((f"Порог: {name}", value))
+    matrix = triple_res.get("matrix") or []
+    rows.append(("Строк матрицы", int(triple_res.get("matrix_total") or len(matrix))))
+    for rel, count in (triple_res.get("matrix_by_relation_type") or {}).items():
+        rows.append((f"Тип связи: {rel}", count))
+    return [{"Показатель": name, "Значение": value} for name, value in rows]
+
+
+def _triple_matrix_rows(triple_res: dict) -> list[dict]:
+    """Строки листа «Матрица соответствий»: DE/CH/AT + тип связи + слой."""
+    from src.query.compare_triple import TRIPLE_MATRIX_COLUMNS
+
+    rows: list[dict] = []
+    for item in triple_res.get("matrix") or []:
+        if not isinstance(item, dict):
+            continue
+        row = {col: item.get(col, "") for col in TRIPLE_MATRIX_COLUMNS}
+        for text_col in ("concept", "de_word", "ch_word", "at_word"):
+            row[text_col] = _clean_text(row.get(text_col))
+        rows.append(row)
+    return rows
+
+
+def export_triple_xlsx(triple_res: dict) -> bytes:
+    """Книга XLSX по результату compare_documents_triple (T9).
+
+    Листы: «Сводка» (варианты DE/CH/AT, объём корпуса, пороги, счётчики) и
+    «Матрица соответствий» (по строке на понятие: DE/CH/AT, тип связи, слой).
+    """
+    from src.query.compare_triple import TRIPLE_MATRIX_COLUMNS
+
+    triple_res = triple_res or {}
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="xlsxwriter") as writer:
+        pd.DataFrame(
+            _triple_summary_rows(triple_res),
+            columns=["Показатель", "Значение"],
+        ).to_excel(writer, sheet_name="Сводка", index=False)
+        pd.DataFrame(
+            _triple_matrix_rows(triple_res),
+            columns=TRIPLE_MATRIX_COLUMNS,
+        ).to_excel(writer, sheet_name="Матрица соответствий", index=False)
+    return buffer.getvalue()
