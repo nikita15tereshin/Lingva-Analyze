@@ -78,21 +78,36 @@ def pos_compatible(pos_a: Any, pos_b: Any) -> bool:
     return group_a == group_b
 
 
-def normalize_ortho(word: str) -> str:
+def normalize_ss(word: str) -> str:
+    """Орфографическая нормализация ß <-> ss БЕЗ умлаутов.
+
+    Швейцарский вариант немецкого в норме не использует ß (DE и AT используют).
+    Умлауты (ä/ö/ü) здесь НЕ схлопываются: это отдельное явление транслитерации,
+    а не национальный орфографический вариант, поэтому их смешивать нельзя.
+    """
+    return word.lower().replace("ß", "ss")
+
+
+def normalize_umlaut(word: str) -> str:
+    """Транслитерация умлаутов (ä->ae, ö->oe, ü->ue), отдельно от ß <-> ss."""
     return (
         word.lower()
-        .replace("ß", "ss")
         .replace("ä", "ae")
         .replace("ö", "oe")
         .replace("ü", "ue")
     )
 
 
+def normalize_ortho(word: str) -> str:
+    """Полная нормализация (ß->ss + умлауты). Оставлено для обратной совместимости."""
+    return normalize_umlaut(normalize_ss(word))
+
+
 def detect_ortho_pairs(words_a: list[str], words_b: list[str]) -> list[dict[str, Any]]:
-    norm_b = {normalize_ortho(w): w for w in words_b}
+    norm_b = {normalize_ss(w): w for w in words_b}
     pairs: list[dict[str, Any]] = []
     for wa in words_a:
-        na = normalize_ortho(wa)
+        na = normalize_ss(wa)
         wb = norm_b.get(na)
         if wb and wa.lower() != wb.lower():
             pairs.append({

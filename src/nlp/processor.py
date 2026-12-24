@@ -7,7 +7,12 @@ from src.nlp.sanitize import sanitize_text
 MODEL_NAME = os.getenv("SPACY_MODEL", "de_core_news_sm")
 DEFAULT_CHUNK_SIZE = 80_000
 
-# Загружаем немецкую модель; для госотчетов можно переключиться на de_core_news_lg
+# Части речи, для которых восстанавливается заглавная буква немецкой леммы.
+_NOUN_POS = frozenset({"NOUN", "PROPN"})
+
+# Загружаем немецкую модель. de_core_news_sm быстрая, но грубее лемматизирует
+# составные и плюральные формы (например, Kraftwagen -> Kraftwag); для точности
+# переключите SPACY_MODEL=de_core_news_lg в .env (переменная читается здесь).
 try:
     nlp = spacy.load(MODEL_NAME)
 except OSError:
@@ -47,6 +52,19 @@ def _split_text_chunks(text: str, max_chars: int = DEFAULT_CHUNK_SIZE) -> list[s
     return chunks
 
 
+def _restore_lemma_capitalization(lemma: str, pos: str) -> str:
+    """Восстановить заглавную букву леммы существительного/имени собственного.
+
+    spaCy de_core_news_sm иногда возвращает лемму NOUN/PROPN в нижнем регистре
+    (например, «vollstreckungsbeamter»). В немецком все существительные и имена
+    собственные пишутся с заглавной, поэтому регистр первой буквы восстанавливается
+    детерминированно. Прочие части речи (ADJ/VERB/DET/...) не трогаются.
+    """
+    if pos in _NOUN_POS and lemma and lemma[0].islower():
+        return lemma[0].upper() + lemma[1:]
+    return lemma
+
+
 def process_text(text: str, chunk_size: int = DEFAULT_CHUNK_SIZE) -> dict:
     """
     Принимает строку текста и возвращает структуру:
@@ -68,15 +86,17 @@ def process_text(text: str, chunk_size: int = DEFAULT_CHUNK_SIZE) -> dict:
                 # Управляющие символы и мягкий перенос из PDF вырезаем до того,
                 # как словоформа/лемма попадет в tokens (uq_tokens_lemma_pos).
                 word = sanitize_text(token.text)
+                pos = sanitize_text(token.pos_) or "_"
                 lemma = sanitize_text(token.lemma_)
                 if not lemma:
                     lemma = word
                 if not lemma:
                     continue  # пустая после очистки строка в tokens не идет
+                lemma = _restore_lemma_capitalization(lemma, pos)
                 tokens_list.append({
                     "word": word or lemma,
                     "lemma": lemma,
-                    "pos": sanitize_text(token.pos_) or "_",
+                    "pos": pos,
                 })
             if tokens_list:
                 result["sentences"].append({

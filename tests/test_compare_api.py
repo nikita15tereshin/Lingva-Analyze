@@ -336,7 +336,7 @@ def test_export_comparison_xlsx_structure_matches_ui():
     wb = load_workbook(io.BytesIO(data))
     assert wb.sheetnames == [
         "Сводка", "Найденные пары", "Орфография", "Регионализмы",
-        "Общая и уникальная лексика",
+        "Общая и уникальная лексика", "Общие термины (EXACT_MATCH)",
     ]
 
     def _rows(sheet: str):
@@ -509,3 +509,78 @@ def test_v1_compare_save_respects_region_gate(db_session, monkeypatch):
         "run_id": "unknown", "items": [flagged],
     }).status_code == 404
     comparison_cache.clear_comparisons()
+
+
+# ------------------------------------------------------------------ T1: EXACT_MATCH
+
+def test_compare_documents_exact_matches_layer(db_session):
+    """T1: одинаковые термины выводятся слоем EXACT_MATCH (freq + контексты)."""
+    db, _ = db_session
+    doc_a = create_document(db, filename="DE-x.pdf", country="DE")
+    doc_b = create_document(db, filename="CH-x.pdf", country="CH")
+    save_nlp_data_to_db(db, doc_a.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "Betrug", "lemma": "Betrug", "pos": "NOUN"},
+        {"word": "und", "lemma": "und", "pos": "CCONJ"},
+        {"word": "Sachbeschädigung", "lemma": "Sachbeschädigung", "pos": "NOUN"},
+    ]}]})
+    save_nlp_data_to_db(db, doc_b.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "Betrug", "lemma": "Betrug", "pos": "NOUN"},
+        {"word": "und", "lemma": "und", "pos": "CCONJ"},
+    ]}]})
+
+    res = compare_documents(db, doc_a.id, doc_b.id)
+    exact = {it["lemma"]: it for it in res["exact_matches"]}
+    assert "Betrug" in exact
+    assert exact["Betrug"]["relation_type"] == "EXACT_MATCH"
+    assert exact["Betrug"]["freq_a"] == 1
+    assert exact["Betrug"]["freq_b"] == 1
+    assert exact["Betrug"]["contexts_a"]  # реальный контекст-предложение
+    # Служебный CCONJ 'und' в слой EXACT_MATCH не попадает
+    assert "und" not in exact
+    # Уникальный термин не является EXACT_MATCH
+    assert "Sachbeschädigung" not in exact
+
+
+def test_export_comparison_xlsx_exact_matches_sheet_and_summary():
+    """T1: лист «Общие термины (EXACT_MATCH)» и счётчик в «Сводке»."""
+    from openpyxl import load_workbook
+
+    res = {
+        "exact_matches": [
+            {"lemma": "Betrug", "pos": "NOUN", "relation_type": "EXACT_MATCH",
+             "freq_a": 14, "freq_b": 16, "word_forms_a": ["Betrug"],
+             "word_forms_b": ["Betrug"], "contexts_a": ["A kontext"],
+             "contexts_b": ["B kontext"]},
+        ],
+    }
+    data = export_comparison_xlsx(res)
+    wb = load_workbook(io.BytesIO(data))
+    assert "Общие термины (EXACT_MATCH)" in wb.sheetnames
+    values = list(wb["Общие термины (EXACT_MATCH)"].iter_rows(values_only=True))
+    headers = list(values[0])
+    assert headers == [
+        "relation_type", "lemma", "pos", "freq_a", "freq_b",
+        "word_forms_a", "word_forms_b", "contexts_a", "contexts_b",
+    ]
+    row = dict(zip(headers, values[1]))
+    assert row["lemma"] == "Betrug"
+    assert row["relation_type"] == "EXACT_MATCH"
+
+    summary = list(wb["Сводка"].iter_rows(values_only=True))
+    smap = {r[0]: r[1] for r in summary[1:]}
+    assert smap["Общих терминов (EXACT_MATCH)"] == 1
+
+
+def test_export_summary_includes_overflow_counter():
+    """T3: счётчик overflow-кандидатов в «Сводке»."""
+    from openpyxl import load_workbook
+
+    res = {"semantic_candidates": {
+        "distinctive_overflow_a": [{"lemma": "Tatortprinzip"}],
+        "distinctive_overflow_b": [{"lemma": "Wohnungseinbruchdiebstahl"}],
+    }}
+    data = export_comparison_xlsx(res)
+    wb = load_workbook(io.BytesIO(data))
+    summary = list(wb["Сводка"].iter_rows(values_only=True))
+    smap = {r[0]: r[1] for r in summary[1:]}
+    assert smap["Кандидатов сверх окна (overflow)"] == 2

@@ -581,3 +581,62 @@ def test_orthographic_pairs_empty_for_de_at(db):
     assert compare_documents(db, de.id, none_doc.id)["semantic_candidates"]["orthographic"]
 
 
+# --- 12. T8: разделение ß<->ss и умлаутов (не смешивать) -------------------
+
+def test_normalize_ss_does_not_collapse_umlauts():
+    """normalize_ss схлопывает только ß->ss; умлауты — отдельный normalizer."""
+    from src.analysis.regional_synonyms import normalize_ss, normalize_umlaut
+
+    assert normalize_ss("Straße") == "strasse"
+    assert normalize_ss("Straße") == normalize_ss("Strasse")
+    # умлауты normalize_ss не трогает
+    assert normalize_ss("schön") == "schön"
+    assert normalize_umlaut("schön") == "schoen"
+
+    # Умлаут-различие (ö vs oe) — НЕ национальный орфовариант, пары нет
+    assert _detect_orthographic_pairs({"schön"}, {"schoen"}) == []
+    # А ß<->ss по-прежнему детектируется
+    pairs_ss = _detect_orthographic_pairs({"Straße"}, {"Strasse"})
+    assert {(p["word_a"], p["word_b"]) for p in pairs_ss} == {("Straße", "Strasse")}
+
+
+# --- 13. T3: overflow-кандидаты (редкие уникальные термины не теряются) -----
+
+def test_semantic_candidates_overflow_keeps_rare_unique(db):
+    """Уникальные термины сверх окна уходят в distinctive_overflow, не теряются."""
+    from src.analysis.compare import find_unique_lemmas
+    from src.db.crud import get_document_index_from_db
+    from src.query.compare import _build_semantic_candidates
+
+    doc_a = create_document(db, filename="ch.pdf", country="CH")
+    doc_b = create_document(db, filename="de.pdf", country="DE")
+    save_nlp_data_to_db(db, doc_a.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "Dunkelziffer", "lemma": "Dunkelziffer", "pos": "NOUN"},
+        {"word": "Tatortprinzip", "lemma": "Tatortprinzip", "pos": "NOUN"},
+    ]}]})
+    save_nlp_data_to_db(db, doc_b.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "Kraftwag", "lemma": "Kraftwag", "pos": "NOUN"},
+        {"word": "Wohnungseinbruchdiebstahl",
+         "lemma": "Wohnungseinbruchdiebstahl", "pos": "NOUN"},
+    ]}]})
+
+    index_a = get_document_index_from_db(db, doc_a.id)
+    index_b = get_document_index_from_db(db, doc_b.id)
+    diff = find_unique_lemmas(index_a, index_b)
+
+    sem = _build_semantic_candidates(
+        db, doc_a.id, doc_b.id, index_a, index_b, diff,
+        max_unique_per_side=1,
+    )
+    # Окно = 1 на сторону; второй уникальный термин ушёл в overflow (не потерян)
+    assert len(sem["distinctive_a"]) == 1
+    assert len(sem["distinctive_overflow_a"]) == 1
+    overflow_a = {it["lemma"] for it in sem["distinctive_overflow_a"]}
+    overflow_b = {it["lemma"] for it in sem["distinctive_overflow_b"]}
+    assert "Tatortprinzip" in overflow_a          # freq 1, но не потерян
+    assert "Wohnungseinbruchdiebstahl" in overflow_b
+    assert sem["distinctive_overflow_total"] == (
+        len(sem["distinctive_overflow_a"]) + len(sem["distinctive_overflow_b"])
+    )
+
+

@@ -180,6 +180,11 @@ _COMPARE_REGIONAL_COLUMNS = [
 _COMPARE_VOCABULARY_COLUMNS = [
     "type", "lemma", "word_forms", "freq_a", "freq_b",
 ]
+# Лист «Общие термины (EXACT_MATCH)»: одинаковые леммы обоих документов.
+_COMPARE_EXACT_COLUMNS = [
+    "relation_type", "lemma", "pos", "freq_a", "freq_b",
+    "word_forms_a", "word_forms_b", "contexts_a", "contexts_b",
+]
 
 _LEMMA_EDGE_RE = re.compile(r"^[^0-9A-Za-zÄÖÜäöüß]+|[^0-9A-Za-zÄÖÜäöüß]+$")
 
@@ -219,15 +224,47 @@ def _split_llm_items(llm_items) -> tuple[list[dict], list[dict]]:
     return pairs, regional
 
 
+def _comparison_exact_rows(compare_res: dict) -> list[dict]:
+    """Строки листа «Общие термины (EXACT_MATCH)»: одинаковые леммы документов.
+
+    Источник — exact_matches из compare_documents (пересечение индексов с
+    частотой по обеим сторонам, словоформами и контекстами). Шум отбрасывается.
+    """
+    rows: list[dict] = []
+    for item in compare_res.get("exact_matches") or []:
+        if not isinstance(item, dict):
+            continue
+        lemma = _clean_text(item.get("lemma"))
+        if _is_noise_report_lemma(lemma):
+            continue
+        rows.append({
+            "relation_type": item.get("relation_type") or "EXACT_MATCH",
+            "lemma": lemma,
+            "pos": item.get("pos") or "",
+            "freq_a": item.get("freq_a", 0),
+            "freq_b": item.get("freq_b", 0),
+            "word_forms_a": ", ".join(_clean_forms(item.get("word_forms_a"))),
+            "word_forms_b": ", ".join(_clean_forms(item.get("word_forms_b"))),
+            "contexts_a": " | ".join(_clean_contexts(item.get("contexts_a"))),
+            "contexts_b": " | ".join(_clean_contexts(item.get("contexts_b"))),
+        })
+    return rows
+
+
 def _comparison_summary_rows(compare_res: dict, llm_items) -> list[dict]:
     """Строки листа «Сводка»: метаданные документов и актуальные счётчики."""
     doc_a = compare_res.get("doc_a") or {}
     doc_b = compare_res.get("doc_b") or {}
     pairs_rows = _comparison_pairs_rows(compare_res, llm_items)
+    exact_rows = _comparison_exact_rows(compare_res)
     ortho_rows = _comparison_ortho_rows(compare_res)
     regional_rows = _comparison_regional_rows(compare_res, llm_items)
     regional_a = sum(1 for row in regional_rows if row.get("side") == "A")
     regional_b = sum(1 for row in regional_rows if row.get("side") == "B")
+    sem_candidates = compare_res.get("semantic_candidates") or {}
+    overflow_total = len(sem_candidates.get("distinctive_overflow_a") or []) + len(
+        sem_candidates.get("distinctive_overflow_b") or []
+    )
     rows = [
         ("Файл A", doc_a.get("filename") or ""),
         ("Страна A", doc_a.get("country") or ""),
@@ -238,7 +275,9 @@ def _comparison_summary_rows(compare_res: dict, llm_items) -> list[dict]:
         ("Общих лемм", int(compare_res.get("shared_total") or 0)),
         ("Уникальных лемм A", int(compare_res.get("unique_a_total") or 0)),
         ("Уникальных лемм B", int(compare_res.get("unique_b_total") or 0)),
+        ("Кандидатов сверх окна (overflow)", overflow_total),
         ("Пар A ↔ B", len(pairs_rows)),
+        ("Общих терминов (EXACT_MATCH)", len(exact_rows)),
         ("Орфографических пар (ß ↔ ss)", len(ortho_rows)),
         ("Регионализмов A", regional_a),
         ("Регионализмов B", regional_b),
@@ -436,7 +475,8 @@ def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
     2) «Найденные пары» — только пары A<->B (обе стороны заполнены) + контексты;
     3) «Орфография» — детерминированные пары ß<->ss (вне LLM);
     4) «Регионализмы» — без дублей: LLM + опциональный словарный слой БД;
-    5) «Общая и уникальная лексика» — без безбуквенного шума.
+    5) «Общая и уникальная лексика» — без безбуквенного шума;
+    6) «Общие термины (EXACT_MATCH)» — одинаковые леммы обоих документов.
 
     llm_items может быть списком элементов (kind lexical_pair/regional_word)
     либо словарём {"pairs": [...], "regionalisms": [...]}.
@@ -470,5 +510,10 @@ def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
             _comparison_vocabulary_rows(compare_res),
             columns=_COMPARE_VOCABULARY_COLUMNS,
         ).to_excel(writer, sheet_name="Общая и уникальная лексика", index=False)
+
+        pd.DataFrame(
+            _comparison_exact_rows(compare_res),
+            columns=_COMPARE_EXACT_COLUMNS,
+        ).to_excel(writer, sheet_name="Общие термины (EXACT_MATCH)", index=False)
 
     return buffer.getvalue()

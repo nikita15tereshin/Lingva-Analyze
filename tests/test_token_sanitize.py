@@ -62,6 +62,31 @@ def test_process_text_sanitizes_tokens(monkeypatch):
     assert tokens == [{"word": "Bundeswehr", "lemma": "Bundeswehr", "pos": "NOUN"}]
 
 
+def test_process_text_restores_noun_capitalization(monkeypatch):
+    """T2: лемма NOUN/PROPN получает заглавную букву; прочие POS не трогаются."""
+    class FakeNlp:
+        def pipe(self, chunks):
+            for _chunk in chunks:
+                toks = [
+                    SimpleNamespace(text="Vollstreckungsbeamte",
+                                    lemma_="vollstreckungsbeamter",
+                                    pos_="NOUN", is_space=False),
+                    SimpleNamespace(text="gut", lemma_="gut", pos_="ADJ",
+                                    is_space=False),
+                    SimpleNamespace(text="Die", lemma_="der", pos_="DET",
+                                    is_space=False),
+                ]
+                yield SimpleNamespace(sents=[toks])
+
+    monkeypatch.setattr(processor, "nlp", FakeNlp())
+    res = processor.process_text("x")
+    tokens = res["sentences"][0]["tokens"]
+    by_word = {t["word"]: t for t in tokens}
+    assert by_word["Vollstreckungsbeamte"]["lemma"] == "Vollstreckungsbeamter"
+    assert by_word["gut"]["lemma"] == "gut"    # ADJ не трогаем
+    assert by_word["Die"]["lemma"] == "der"    # DET не трогаем
+
+
 def test_save_drops_bad_chars_and_empty_lemmas(db):
     doc = create_document(db, filename="bad.pdf", country="DE")
     nlp_data = {"sentences": [{

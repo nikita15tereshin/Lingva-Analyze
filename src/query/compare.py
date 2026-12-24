@@ -5,7 +5,7 @@ from typing import Callable
 from sqlalchemy.orm import Session
 
 from src.analysis.compare import find_unique_lemmas
-from src.analysis.regional_synonyms import ALLOWED_POS, normalize_ortho
+from src.analysis.regional_synonyms import ALLOWED_POS, normalize_ss
 from src.db.crud import get_document_index_from_db
 from src.db.models import Document, LexicalIndex, Sentence, Token
 from src.dictionaries.glossary import load_approved_dictionary
@@ -16,6 +16,8 @@ _LEMMA_BATCH_SIZE = 500
 _WORD_FORMS_LIMIT = 5
 # Лимит топа общей лексики в shared_vocabulary.
 _SHARED_VOCABULARY_LIMIT = 100
+# Лимит топа общих терминов (EXACT_MATCH) в отчёте.
+_EXACT_MATCH_LIMIT = 500
 # Заглушка POS для документов без разметки (Token.pos default в models.py).
 _POS_FALLBACK = "_"
 # Семантический пул: полнозначные части речи + fallback без разметки.
@@ -33,6 +35,9 @@ _MAX_UNIQUE_PER_SIDE = 400
 _CONTEXT_MAX_CHARS = 250
 # Дистинктивные термины для LLM-контура (топ-N на сторону, 260-300).
 _DISTINCTIVE_LIMIT_PER_SIDE = 280
+# Кандидаты сверх окна (overflow): редкие уникальные термины не теряются,
+# а попадают в отдельную выдачу (см. distinctive_overflow_a/b).
+_DISTINCTIVE_OVERFLOW_LIMIT = 5000
 # Частотная асимметрия: относительная частота в документе >= 5x выше, чем в
 # другом, при абсолютной частоте >= 2 (плюс строго уникальные freq_other == 0).
 _ASYMMETRY_RATIO = 5.0
@@ -324,9 +329,12 @@ def _build_distinctive_records(
 
 
 def _detect_orthographic_pairs(lemmas_a, lemmas_b) -> list[dict]:
-    """Детерминированные орфографические пары ß <-> ss (и умлаут-вариации).
+    """Детерминированные орфографические пары ß <-> ss (normalize_ss, без умлаутов).
 
     Считаются в Python без LLM/эмбеддера и НЕ попадают в очередь LLM.
+    Умлауты (ä/ö/ü) здесь НЕ участвуют: normalize_ss схлопывает только ß -> ss,
+    чтобы не смешивать национальный орфографический вариант (CH без ß) с
+    транслитерацией умлаутов.
     Стороны строгие: word_a берётся только из индекса документа A, word_b —
     только из индекса документа B. Пара считается различительной, только если
     хотя бы одно из написаний отсутствует во втором документе (иначе, например
@@ -338,11 +346,11 @@ def _detect_orthographic_pairs(lemmas_a, lemmas_b) -> list[dict]:
     lower_b = {w.lower() for w in lemmas_b_set}
     norm_b: dict[str, list[str]] = {}
     for word in sorted(lemmas_b_set):
-        norm_b.setdefault(normalize_ortho(word), []).append(word)
+        norm_b.setdefault(normalize_ss(word), []).append(word)
     pairs: list[dict] = []
     seen: set[frozenset[str]] = set()
     for word_a in sorted(lemmas_a_set):
-        candidates = norm_b.get(normalize_ortho(word_a)) or []
+        candidates = norm_b.get(normalize_ss(word_a)) or []
         for word_b in candidates:
             if word_b.lower() == word_a.lower():
                 continue
@@ -537,12 +545,20 @@ def _build_semantic_candidates(
     pos_map_a = _load_doc_pos_map(db, doc_a_id)
     pos_map_b = _load_doc_pos_map(db, doc_b_id)
 
-    selected_a = select_distinctive_lemmas(
-        index_a, index_b, pos_by_lemma=pos_map_a, limit=max_unique_per_side,
+    # Полный пул дистинктивных (без cap): из него берём окно для LLM и overflow,
+    # чтобы редкие уникальные термины (freq_other == 0, freq 1-3) не терялись.
+    all_a = select_distinctive_lemmas(
+        index_a, index_b, pos_by_lemma=pos_map_a, limit=0,
     )
-    selected_b = select_distinctive_lemmas(
-        index_b, index_a, pos_by_lemma=pos_map_b, limit=max_unique_per_side,
+    all_b = select_distinctive_lemmas(
+        index_b, index_a, pos_by_lemma=pos_map_b, limit=0,
     )
+    if max_unique_per_side and max_unique_per_side > 0:
+        selected_a = all_a[:max_unique_per_side]
+        selected_b = all_b[:max_unique_per_side]
+    else:
+        selected_a = all_a
+        selected_b = all_b
     # Орфографические пары исключаем из очереди LLM.
     selected_a = [
         row for row in selected_a if row["lemma"].lower() not in ortho_lemmas_a
@@ -550,6 +566,20 @@ def _build_semantic_candidates(
     selected_b = [
         row for row in selected_b if row["lemma"].lower() not in ortho_lemmas_b
     ]
+    # Кандидаты сверх окна (overflow): остальные уникальные/асимметричные леммы
+    # не отбрасываются, а попадают в отдельную выдачу (без дорогих контекстов).
+    selected_lemmas_a = {row["lemma"].lower() for row in selected_a}
+    selected_lemmas_b = {row["lemma"].lower() for row in selected_b}
+    overflow_a = [
+        row for row in all_a
+        if row["lemma"].lower() not in selected_lemmas_a
+        and row["lemma"].lower() not in ortho_lemmas_a
+    ][:_DISTINCTIVE_OVERFLOW_LIMIT]
+    overflow_b = [
+        row for row in all_b
+        if row["lemma"].lower() not in selected_lemmas_b
+        and row["lemma"].lower() not in ortho_lemmas_b
+    ][:_DISTINCTIVE_OVERFLOW_LIMIT]
 
     distinctive_a = _build_distinctive_records(
         db, doc_a_id, selected_a, pos_map_a, context_max_chars,
@@ -573,6 +603,9 @@ def _build_semantic_candidates(
         "embedder_available": False,
         "distinctive_a": distinctive_a,
         "distinctive_b": distinctive_b,
+        "distinctive_overflow_a": overflow_a,
+        "distinctive_overflow_b": overflow_b,
+        "distinctive_overflow_total": len(overflow_a) + len(overflow_b),
         "candidate_cap_per_side": max_unique_per_side,
         "candidates_unique": len(distinctive_a) + len(distinctive_b),
         "total_unique_raw": len(diff["unique_A"]) + len(diff["unique_B"]),
@@ -713,6 +746,74 @@ def _collect_shared_vocabulary(
     return rows
 
 
+def _collect_exact_matches(
+    db: Session,
+    doc_a_id: int,
+    doc_b_id: int,
+    index_a: dict,
+    index_b: dict,
+    limit: int = _EXACT_MATCH_LIMIT,
+    max_contexts: int = 2,
+) -> list[dict]:
+    """Одинаковые леммы (пересечение индексов) как EXACT_MATCH-соответствия.
+
+    Раньше движок показывал только различия (unique_A / unique_B), поэтому
+    совпадающие термины (Betrug, Sachbeschädigung, Ladendiebstahl и т.п.) в
+    отчёт не попадали. Здесь возвращаются общие полнозначные леммы (POS из
+    семантического пула) с частотой по обеим сторонам, словоформами и реальными
+    контекстами (до max_contexts). Ранжирование — по сумме частот
+    (freq_a + freq_b), затем по алфавиту; лимит limit.
+    """
+    shared_lemmas = sorted(
+        (
+            lemma for lemma in (set(index_a) & set(index_b))
+            if lemma and not _is_noise_lemma(lemma)
+        ),
+        key=lambda lem: (
+            -(len(index_a.get(lem) or []) + len(index_b.get(lem) or [])),
+            lem.lower(),
+        ),
+    )
+    if not shared_lemmas:
+        return []
+    # Берём с запасом по лимиту: часть лемм может отсеять POS-фильтр.
+    candidates = (
+        shared_lemmas[: limit * 2] if limit and limit > 0 else shared_lemmas
+    )
+
+    info_a = _batch_contexts_for_lemmas(
+        db, doc_a_id, candidates, max_contexts=max_contexts,
+    )
+    info_b = _batch_contexts_for_lemmas(
+        db, doc_b_id, candidates, max_contexts=max_contexts,
+    )
+
+    rows: list[dict] = []
+    for lemma in candidates:
+        entry_a = info_a.get(lemma) or {}
+        entry_b = info_b.get(lemma) or {}
+        pos = (
+            _pick_semantic_pos(entry_a.get("pos") or [], lemma)
+            or _pick_semantic_pos(entry_b.get("pos") or [], lemma)
+        )
+        if pos is None:
+            continue  # POS вне семантического пула (служебные части речи и т.п.)
+        rows.append({
+            "lemma": lemma,
+            "pos": pos,
+            "relation_type": "EXACT_MATCH",
+            "freq_a": len(index_a.get(lemma) or []),
+            "freq_b": len(index_b.get(lemma) or []),
+            "word_forms_a": list(entry_a.get("word_forms") or []),
+            "word_forms_b": list(entry_b.get("word_forms") or []),
+            "contexts_a": list(entry_a.get("contexts") or [])[:max_contexts],
+            "contexts_b": list(entry_b.get("contexts") or [])[:max_contexts],
+        })
+        if limit and limit > 0 and len(rows) >= limit:
+            break
+    return rows
+
+
 def compare_documents(
     db: Session,
     doc_a_id: int,
@@ -745,6 +846,9 @@ def compare_documents(
 
     _notify(progress, "shared_vocabulary", 0, 1)
     shared_vocabulary = _collect_shared_vocabulary(
+        db, doc_a_id, doc_b_id, index_a, index_b,
+    )
+    exact_matches = _collect_exact_matches(
         db, doc_a_id, doc_b_id, index_a, index_b,
     )
     _notify(progress, "shared_vocabulary", 1, 1)
@@ -797,6 +901,7 @@ def compare_documents(
         "unique_b_total": len(diff["unique_B"]),
         "shared_total": len(shared_lemmas),
         "shared_vocabulary": shared_vocabulary,
+        "exact_matches": exact_matches,
         "unique_a_regional": unique_a_regional,
         "unique_b_regional": unique_b_regional,
         "semantic_candidates": semantic_candidates,
