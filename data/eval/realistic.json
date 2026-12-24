@@ -1,0 +1,50 @@
+{
+  "dataset": "realistic",
+  "version": "1.1",
+  "created": "2026-12-24",
+  "description": "Document-level realistic DE/AT pair (v1.1): two NON-parallel administrative reports with different wording, topic order, sentence length and natural inflection (Krankenhäuser/Spitäler, Kartoffeln/Erdäpfel, Treppenhäusern/Stiegenhäusern, dative/plural forms). 15 regional pairs + 10 hard negatives in dissimilar phrases + background noise (regional words without gold label). Independent from the synthetic dataset: separate texts, separate gold, separate DB and separate report.",
+  "text_mode": "literal",
+  "documents": {
+    "a": {
+      "filename": "DE_bericht.txt",
+      "country": "DE",
+      "text": "Der Rechenschaftsbericht der Stadtverwaltung liegt seit Anfang Januar vor und umfasst mehr als zweihundert Seiten. Zuerst werden die Haushaltslage und die Investitionen in die Infrastruktur beschrieben. Für die Sanierung der beiden Krankenhäuser sind insgesamt vierzig Millionen Euro vorgesehen. In den Treppenhäusern der Schulen wurden neue Beleuchtungen montiert, was die Verwaltung als Beitrag zum Klimaschutz wertet. Ein besonderes Kapitel widmet sich der Versorgung der Kantine. Dorthin wurden zuletzt dreihundert Kilo Kartoffeln angeliefert. Zum Frühstück reichte man den Beschäftigten warme Brötchen mit Butter. Für das Buffet am Sonntag verlangt der Koch eine reife Aprikose, frischen Quark und geschlagene Sahne. Die Gehwege vor den Grundstücken räumt der Winterdienst seit dem ersten Schneefall täglich. Einmal im Jahr kontrolliert der Schornsteinfeger die Heizungen aller öffentlichen Gebäude. Beim Metzger um die Ecke kauft die Küche regelmäßig Hackfleisch. Der Bundestag hat den Entwurf in erster Lesung beraten; eine Entscheidung steht noch aus. Das Grundgesetz schützt die Meinungsfreiheit ausdrücklich, darauf verweist der Bericht an mehreren Stellen. Bei Hochwasser leistet die Bundeswehr schnelle Hilfe, zuletzt im vergangenen Herbst. Die Anzeige nimmt das nächste Polizeirevier entgegen. Ein altes Haus am Stadtrand steht vor dem Abriss, das geparkte Auto versperrte zuletzt die Zufahrt. Die örtliche Polizei bittet um Hinweise, weil ein neues Gesetz ab Mai strengere Regeln vorsieht. Der behandelnde Arzt empfahl eine Kur; die Stadt rechnet mit mehr Gästen. Der Brief erreichte das Amt erst gestern, der Vertrag wurde nicht verlängert. Der Richter vernahm den Vorfall noch am selben Tag."
+    },
+    "b": {
+      "filename": "AT_bericht.txt",
+      "country": "AT",
+      "text": "Wer den Bericht des Bezirks liest, stößt gleich zu Beginn auf eine Zahl, die überrascht: Mehr als die Hälfte der Ausgaben entfällt auf Pflege und Betreuung. Die Zahlen selbst wurden erst Mitte Jänner veröffentlicht. Auffällig ist der hohe Anteil, der in die Erneuerung der Spitäler fließt. In den Stiegenhäusern der Amtsgebäude hat man zuerst die Leitungen ausgetauscht. Erdäpfel und Topfen kommen weiterhin aus der Region. Für die Jause gibt es eine Semmel mit Butter und ein Glas Obers. Entlang des Baches führt ein neuer Gehsteig, der noch vor dem Winter fertiggestellt werden soll. Ein eigener Absatz dreht sich um die Marille: Die Ernte fiel heuer besser aus als im Vorjahr. In der Trafik liegt der Bericht ab Montag zur Einsicht auf. Anzeigen nimmt die nächste Polizeiinspektion entgegen. Der Nationalrat befasst sich in der kommenden Sitzung mit dem Vorhaben. Die Bundesverfassung garantiert die freie Rede; bei Unwettern hilft das Bundesheer. Die alte Wohnung im ersten Stock wird saniert. Ein Fahrzeug der Gemeinde blockierte kurzzeitig die Einfahrt. Die Behörde informierte über die Sperrung. Eine neue Verordnung regelt die Öffnungszeiten. Die Universität erhält zusätzliche Mittel. Der Patient wurde noch in der Nacht operiert. Das Dorf plant eine neue Buslinie. Das Paket kam am Vormittag an, die Rechnung wurde erst im Februar bezahlt. Der Zeuge schilderte den Vorfall sehr genau. Beim Fleischhauer bedankt man sich ausdrücklich, beim Rauchfangkehrer ebenso; in der Kassa nebenan gab es Palatschinken und ein Häferl Kaffee."
+    }
+  },
+  "gold": {
+    "positive_pairs": [
+      {"de_lemma": "Januar", "at_lemma": "Jänner", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Januar", "at_form": "Jänner"},
+      {"de_lemma": "Krankenhaus", "at_lemma": "Spital", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Krankenhäuser", "at_form": "Spitäler"},
+      {"de_lemma": "Treppenhaus", "at_lemma": "Stiegenhaus", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Treppenhäusern", "at_form": "Stiegenhäusern"},
+      {"de_lemma": "Kartoffel", "at_lemma": "Erdapfel", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Kartoffeln", "at_form": "Erdäpfel"},
+      {"de_lemma": "Quark", "at_lemma": "Topfen", "in_seed_dictionary": true, "kind": "lexical_pair", "de_form": "Quark", "at_form": "Topfen"},
+      {"de_lemma": "Aprikose", "at_lemma": "Marille", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Aprikose", "at_form": "Marille"},
+      {"de_lemma": "Sahne", "at_lemma": "Obers", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Sahne", "at_form": "Obers"},
+      {"de_lemma": "Brötchen", "at_lemma": "Semmel", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Brötchen", "at_form": "Semmel"},
+      {"de_lemma": "Gehweg", "at_lemma": "Gehsteig", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Gehwege", "at_form": "Gehsteig"},
+      {"de_lemma": "Polizeirevier", "at_lemma": "Polizeiinspektion", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Polizeirevier", "at_form": "Polizeiinspektion"},
+      {"de_lemma": "Bundestag", "at_lemma": "Nationalrat", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Bundestag", "at_form": "Nationalrat"},
+      {"de_lemma": "Grundgesetz", "at_lemma": "Bundesverfassung", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Grundgesetz", "at_form": "Bundesverfassung"},
+      {"de_lemma": "Bundeswehr", "at_lemma": "Bundesheer", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Bundeswehr", "at_form": "Bundesheer"},
+      {"de_lemma": "Metzger", "at_lemma": "Fleischhauer", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Metzger", "at_form": "Fleischhauer"},
+      {"de_lemma": "Schornsteinfeger", "at_lemma": "Rauchfangkehrer", "in_seed_dictionary": false, "kind": "lexical_pair", "de_form": "Schornsteinfeger", "at_form": "Rauchfangkehrer"}
+    ],
+    "hard_negatives": [
+      {"de_lemma": "Haus", "at_lemma": "Wohnung", "in_seed_dictionary": false, "kind": "hard_negative", "de_form": "Haus", "at_form": "Wohnung"},
+      {"de_lemma": "Auto", "at_lemma": "Fahrzeug", "in_seed_dictionary": false, "kind": "hard_negative", "de_form": "Auto", "at_form": "Fahrzeug"},
+      {"de_lemma": "Polizei", "at_lemma": "Behörde", "in_seed_dictionary": false, "kind": "hard_negative", "de_form": "Polizei", "at_form": "Behörde"},
+      {"de_lemma": "Gesetz", "at_lemma": "Verordnung", "in_seed_dictionary": false, "kind": "hard_negative", "de_form": "Gesetz", "at_form": "Verordnung"},
+      {"de_lemma": "Schule", "at_lemma": "Universität", "in_seed_dictionary": false, "kind": "hard_negative", "de_form": "Schulen", "at_form": "Universität"},
+      {"de_lemma": "Arzt", "at_lemma": "Patient", "in_seed_dictionary": false, "kind": "hard_negative", "de_form": "Arzt", "at_form": "Patient"},
+      {"de_lemma": "Stadt", "at_lemma": "Dorf", "in_seed_dictionary": false, "kind": "hard_negative", "de_form": "Stadt", "at_form": "Dorf"},
+      {"de_lemma": "Brief", "at_lemma": "Paket", "in_seed_dictionary": false, "kind": "hard_negative", "de_form": "Brief", "at_form": "Paket"},
+      {"de_lemma": "Vertrag", "at_lemma": "Rechnung", "in_seed_dictionary": false, "kind": "hard_negative", "de_form": "Vertrag", "at_form": "Rechnung"},
+      {"de_lemma": "Richter", "at_lemma": "Zeuge", "in_seed_dictionary": false, "kind": "hard_negative", "de_form": "Richter", "at_form": "Zeuge"}
+    ]
+  }
+}

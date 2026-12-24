@@ -1,0 +1,419 @@
+{
+  "generated_at": "2026-12-24T11:38:46",
+  "git_commit": "0c1de1d",
+  "llm_mode": "on",
+  "llm_settings_file": null,
+  "verify_compare_candidates_called": true,
+  "limit": 5,
+  "datasets": {
+    "synthetic": {
+      "dataset": "synthetic",
+      "dataset_version": "1.0",
+      "db_path": "/tmp/lingva_e2e_eval_pbn_y7vf/eval_synthetic.db",
+      "git_commit": "0c1de1d",
+      "spacy_model": "de_core_news_sm",
+      "seeded_dictionary": {
+        "rows_total": 4,
+        "at_lemmas": [
+          "marillen",
+          "topfen"
+        ],
+        "ch_lemmas": [
+          "grüezi",
+          "velo"
+        ]
+      },
+      "seed_dictionary_check": {
+        "mismatches": []
+      },
+      "documents": {
+        "a": {
+          "id": 1,
+          "filename": "DE_synthetic.txt",
+          "country": "DE",
+          "unique_lemmas": 46
+        },
+        "b": {
+          "id": 2,
+          "filename": "AT_synthetic.txt",
+          "country": "AT",
+          "unique_lemmas": 46
+        }
+      },
+      "gold": {
+        "positives": 29,
+        "in_seed": 1,
+        "out_of_seed": 28,
+        "hard_negatives": 10
+      },
+      "meta": {
+        "embedder_available": true,
+        "max_per_side": 10,
+        "llm_limit": 5,
+        "llm_mode": "on",
+        "llm_settings_file": null
+      },
+      "pool_sizes": {
+        "total_unique": 92,
+        "llm_budget": 30,
+        "llm_pool": 30,
+        "orthographic": 0,
+        "deferred_pool": 40,
+        "payload": 30,
+        "payload_pairs": 30,
+        "payload_one_sided": 0
+      },
+      "candidate_recall": {
+        "llm_pool": {
+          "overall": {
+            "matched": 20,
+            "total": 29,
+            "recall": 0.6897
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 20,
+            "total": 28,
+            "recall": 0.7143
+          }
+        },
+        "deferred_pool": {
+          "overall": {
+            "matched": 12,
+            "total": 29,
+            "recall": 0.4138
+          },
+          "in_seed": {
+            "matched": 1,
+            "total": 1,
+            "recall": 1.0
+          },
+          "out_of_seed": {
+            "matched": 11,
+            "total": 28,
+            "recall": 0.3929
+          }
+        },
+        "payload": {
+          "overall": {
+            "matched": 20,
+            "total": 29,
+            "recall": 0.6897
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 20,
+            "total": 28,
+            "recall": 0.7143
+          }
+        }
+      },
+      "verification": {
+        "status": "ok",
+        "called": true,
+        "limit": 5,
+        "saved": {
+          "comparison_results": 5,
+          "lexical_pairs": 4,
+          "semantic_shifts": 0,
+          "regional_dictionary": 0
+        },
+        "items_total": 5,
+        "predicted_positives": 4,
+        "skipped_kind_other": 1,
+        "malformed_items": 0,
+        "tp": 4,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.1379,
+        "f1": 0.2424,
+        "matched_gold_pairs": [
+          "januar & jänner",
+          "kassa & kasse",
+          "krankenhaus & spital",
+          "polizeiinspektion & polizeirevier"
+        ],
+        "db_rows_after_save": {
+          "comparison_results": 5,
+          "lexical_pairs": 4,
+          "semantic_shifts": 0,
+          "regional_dictionary": 4
+        }
+      },
+      "diagnostics": {
+        "prefix_only": [],
+        "half_match": [],
+        "hard_negatives_any_lemma_in_payload": [
+          "Haus / Wohnung",
+          "Auto / Fahrzeug",
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Schule / Universität",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Brief / Paket"
+        ],
+        "hard_negatives_as_pair_in_payload": [
+          "Haus / Wohnung",
+          "Auto / Fahrzeug",
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Schule / Universität",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Brief / Paket"
+        ],
+        "hard_negatives_as_pair_in_pool": [
+          "Haus / Wohnung",
+          "Auto / Fahrzeug",
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Schule / Universität",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Brief / Paket",
+          "Vertrag / Rechnung",
+          "Richter / Zeuge"
+        ],
+        "mangling": [
+          "AT 'Paradeiser' absent; spaCy tokens near prefix: [('Paradeiser', 'Paradeis')]",
+          "AT 'Palatschinken' absent; spaCy tokens near prefix: [('Palatschinken', 'Palatschink')]"
+        ]
+      },
+      "persistence": {
+        "db_path": "/tmp/lingva_e2e_eval_pbn_y7vf/persistence_synthetic.db",
+        "items": 2,
+        "first_save": {
+          "comparison_results": 2,
+          "lexical_pairs": 1,
+          "semantic_shifts": 0,
+          "regional_dictionary": 1
+        },
+        "second_save": {
+          "comparison_results": 2,
+          "lexical_pairs": 0,
+          "semantic_shifts": 0,
+          "regional_dictionary": 0
+        },
+        "rows": {
+          "comparison_results": 4,
+          "lexical_pairs": 1,
+          "semantic_shifts": 0,
+          "regional_dictionary": 1
+        },
+        "append_only_comparison_results": true,
+        "append_only_expected_rows": 4,
+        "dictionaries_unchanged_on_repeat": true
+      },
+      "elapsed_sec": 14.98
+    },
+    "realistic": {
+      "dataset": "realistic",
+      "dataset_version": "1.1",
+      "db_path": "/tmp/lingva_e2e_eval_pbn_y7vf/eval_realistic.db",
+      "git_commit": "0c1de1d",
+      "spacy_model": "de_core_news_sm",
+      "seeded_dictionary": {
+        "rows_total": 4,
+        "at_lemmas": [
+          "marillen",
+          "topfen"
+        ],
+        "ch_lemmas": [
+          "grüezi",
+          "velo"
+        ]
+      },
+      "seed_dictionary_check": {
+        "mismatches": []
+      },
+      "documents": {
+        "a": {
+          "id": 1,
+          "filename": "DE_bericht.txt",
+          "country": "DE",
+          "unique_lemmas": 130
+        },
+        "b": {
+          "id": 2,
+          "filename": "AT_bericht.txt",
+          "country": "AT",
+          "unique_lemmas": 114
+        }
+      },
+      "gold": {
+        "positives": 15,
+        "in_seed": 1,
+        "out_of_seed": 14,
+        "hard_negatives": 10
+      },
+      "meta": {
+        "embedder_available": true,
+        "max_per_side": 10,
+        "llm_limit": 5,
+        "llm_mode": "on",
+        "llm_settings_file": null
+      },
+      "pool_sizes": {
+        "total_unique": 244,
+        "llm_budget": 37,
+        "llm_pool": 37,
+        "orthographic": 0,
+        "deferred_pool": 186,
+        "payload": 37,
+        "payload_pairs": 37,
+        "payload_one_sided": 0
+      },
+      "candidate_recall": {
+        "llm_pool": {
+          "overall": {
+            "matched": 3,
+            "total": 15,
+            "recall": 0.2
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 3,
+            "total": 14,
+            "recall": 0.2143
+          }
+        },
+        "deferred_pool": {
+          "overall": {
+            "matched": 1,
+            "total": 15,
+            "recall": 0.0667
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 1,
+            "total": 14,
+            "recall": 0.0714
+          }
+        },
+        "payload": {
+          "overall": {
+            "matched": 3,
+            "total": 15,
+            "recall": 0.2
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 3,
+            "total": 14,
+            "recall": 0.2143
+          }
+        }
+      },
+      "verification": {
+        "status": "ok",
+        "called": true,
+        "limit": 5,
+        "saved": {
+          "comparison_results": 3,
+          "lexical_pairs": 3,
+          "semantic_shifts": 0,
+          "regional_dictionary": 0
+        },
+        "items_total": 3,
+        "predicted_positives": 3,
+        "skipped_kind_other": 0,
+        "malformed_items": 0,
+        "tp": 2,
+        "fp": 1,
+        "precision": 0.6667,
+        "recall": 0.1333,
+        "f1": 0.2222,
+        "matched_gold_pairs": [
+          "bundesheer & bundeswehr",
+          "polizeiinspektion & polizeirevier"
+        ],
+        "db_rows_after_save": {
+          "comparison_results": 3,
+          "lexical_pairs": 3,
+          "semantic_shifts": 0,
+          "regional_dictionary": 4
+        }
+      },
+      "diagnostics": {
+        "prefix_only": [],
+        "half_match": [
+          "krankenhaus & spitäler"
+        ],
+        "hard_negatives_any_lemma_in_payload": [
+          "Auto / Fahrzeug",
+          "Polizei / Behörde",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Vertrag / Rechnung",
+          "Richter / Zeuge"
+        ],
+        "hard_negatives_as_pair_in_payload": [
+          "Arzt / Patient",
+          "Stadt / Dorf"
+        ],
+        "hard_negatives_as_pair_in_pool": [
+          "Auto / Fahrzeug",
+          "Schule / Universität",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Vertrag / Rechnung",
+          "Richter / Zeuge"
+        ],
+        "mangling": [
+          "AT 'Spital' absent; spaCy tokens near prefix: []",
+          "DE 'Treppenhaus' absent; spaCy tokens near prefix: [('Treppenhäusern', 'Treppenhäuser')]",
+          "AT 'Stiegenhaus' absent; spaCy tokens near prefix: [('Stiegenhäusern', 'Stiegenhäuser')]",
+          "AT 'Erdapfel' absent; spaCy tokens near prefix: []",
+          "DE 'Gehweg' absent; spaCy tokens near prefix: [('Gehwege', 'Gehwege')]"
+        ]
+      },
+      "persistence": {
+        "db_path": "/tmp/lingva_e2e_eval_pbn_y7vf/persistence_realistic.db",
+        "items": 2,
+        "first_save": {
+          "comparison_results": 2,
+          "lexical_pairs": 1,
+          "semantic_shifts": 0,
+          "regional_dictionary": 1
+        },
+        "second_save": {
+          "comparison_results": 2,
+          "lexical_pairs": 0,
+          "semantic_shifts": 0,
+          "regional_dictionary": 0
+        },
+        "rows": {
+          "comparison_results": 4,
+          "lexical_pairs": 1,
+          "semantic_shifts": 0,
+          "regional_dictionary": 1
+        },
+        "append_only_comparison_results": true,
+        "append_only_expected_rows": 4,
+        "dictionaries_unchanged_on_repeat": true
+      },
+      "elapsed_sec": 14.45
+    }
+  }
+}

@@ -78,6 +78,29 @@ curl -X POST http://localhost:8000/parameters/seed   # пресеты P1-P9, STA
 * **API:** `uvicorn src.api.main:app --reload`
 * **UI:** `streamlit run src/ui/app.py`
 
+## Evaluation (DE ↔ AT Benchmark)
+
+Качество сравнительного пайплайна (`spaCy` → `BAAI/bge-m3` → `LLM`) проверяется воспроизводимым скриптом `scripts/eval_compare.py` на изолированной in-memory SQLite без утечки тестовых пар в словарь.
+
+* **Датасет:** 20 реальных региональных пар `DE ↔ AT` (в склоняемых и множественных формах) + 10 hard-negatives (контекстно близкие не-регионализмы вроде `Auto / Fahrzeug`, `Gesetz / Verordnung`, `Haus / Wohnung`).
+* **Покрытие базового CSV-словаря:** 1/20 (остальные 19 пар система ищет без словаря).
+
+| Метрика | Результат |
+| :--- | :--- |
+| **Precision** | **100%** (18/18, ни одного ложного срабатывания на hard-negatives) |
+| **Recall** | **90%** (18/20) |
+| **F1-score** | **94.7%** |
+| **Время прогона** | ~17.3s (CPU `BAAI/bge-m3` + 1 запрос к LLM) |
+
+Запуск бенчмарка:
+```bash
+# Только NLP + семантический пул (без LLM)
+./venv/bin/python scripts/eval_compare.py
+
+# Полный пайплайн с LLM-верификацией
+./venv/bin/python scripts/eval_compare.py --with-llm
+```
+
 ## Типовой рабочий процесс
 
 1. На вкладке «Лексика» загрузить документы, указать страну (DE/AT/CH) и тип корпуса, запустить индексацию.
