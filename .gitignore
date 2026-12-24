@@ -10,3 +10,8 @@ data/llm_settings.json
 *.db
 *.bundle
 code_snapshot*.txt
+
+repomix-*.xml
+data/raw/*.pdf
+data/raw/*.docx
+data/raw/*.odt

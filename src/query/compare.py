@@ -1,6 +1,5 @@
 # Сравнительный анализ двух документов (Этап 3).
 
-import os
 import re
 from typing import Callable
 from sqlalchemy.orm import Session
@@ -10,9 +9,6 @@ from src.analysis.regional_synonyms import ALLOWED_POS, normalize_ortho
 from src.db.crud import get_document_index_from_db
 from src.db.models import Document, LexicalIndex, Sentence, Token
 from src.dictionaries.glossary import load_approved_dictionary
-
-_EMBEDDER_CACHE = None
-_EMBEDDER_LOADED = False
 
 # Размер чанка лемм для батчевых IN-запросов (лимит bind-параметров SQLite).
 _LEMMA_BATCH_SIZE = 500
@@ -30,14 +26,10 @@ _DICT_MEANING_SPLIT_RE = re.compile(r"[,;/]")
 _DICT_MEANING_EDGE_RE = re.compile(r"^[^0-9A-Za-zÄÖÜäöüß-]+|[^0-9A-Za-zÄÖÜäöüß-]+$")
 _ZWSP = "\u200b"
 
-# Быстрый режим сравнения: "0"/"false"/"no"/"off" в COMPARE_USE_EMBEDDER
-# отключает векторный скоринг (bge-m3 не загружается, CPU не греется).
-_EMBEDDER_ENV = "COMPARE_USE_EMBEDDER"
-_FALSY_ENV = {"0", "false", "no", "off"}
 # Мягкий потолок кандидатов на сторону (по убыванию частоты/асимметрии).
 _MAX_UNIQUE_PER_SIDE = 400
-# Обрезка контекста промпта (символов) перед эмбеддингом: длинные контексты
-# кодируются в разы дольше, а на ранжирование почти не влияют.
+# Обрезка контекста промпта (символов): длинные контексты замедляют обработку,
+# а на ранжирование почти не влияют.
 _CONTEXT_MAX_CHARS = 250
 # Дистинктивные термины для LLM-контура (топ-N на сторону, 260-300).
 _DISTINCTIVE_LIMIT_PER_SIDE = 280
@@ -57,28 +49,6 @@ def _notify(progress: ProgressCallback | None, stage: str, done: int, total: int
         progress(stage, done, total)
     except Exception:
         pass  # индикация прогресса не должна ронять сравнение
-
-
-def _embedder_enabled() -> bool:
-    """Включён ли векторный скоринг (env COMPARE_USE_EMBEDDER, по умолчанию да)."""
-    raw = (os.getenv(_EMBEDDER_ENV) or "1").strip().lower()
-    return raw not in _FALSY_ENV
-
-
-def _get_optional_embedder():
-    global _EMBEDDER_CACHE, _EMBEDDER_LOADED
-    if not _embedder_enabled():
-        # Быстрый режим: модель не грузим (и не используем уже загруженную).
-        return None
-    if _EMBEDDER_LOADED:
-        return _EMBEDDER_CACHE
-    _EMBEDDER_LOADED = True
-    try:
-        from sentence_transformers import SentenceTransformer
-        _EMBEDDER_CACHE = SentenceTransformer("BAAI/bge-m3")
-    except Exception:
-        _EMBEDDER_CACHE = None
-    return _EMBEDDER_CACHE
 
 
 def _truncate_context(text: str, limit: int | None) -> str:
