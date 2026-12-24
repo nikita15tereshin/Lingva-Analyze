@@ -1,0 +1,1444 @@
+{
+  "generated_at": "2026-12-24T15:24:35",
+  "llm_mode": "real",
+  "max_terms_per_side": null,
+  "batch_size": 15,
+  "datasets": {
+    "synthetic": {
+      "dataset": "synthetic",
+      "documents": {
+        "a": {
+          "id": 1,
+          "filename": "DE_synthetic.txt",
+          "country": "DE",
+          "external_code": null
+        },
+        "b": {
+          "id": 2,
+          "filename": "AT_synthetic.txt",
+          "country": "AT",
+          "external_code": null
+        }
+      },
+      "gold": {
+        "positives": 29,
+        "hard_negatives": 10
+      },
+      "payload": {
+        "terms_a": 46,
+        "terms_b": 46
+      },
+      "distinctive_recall": {
+        "matched": 27,
+        "total": 29,
+        "recall": 0.931
+      },
+      "discovery_recall": {
+        "matched": 25,
+        "total": 29,
+        "recall": 0.8621
+      },
+      "grounded_recall": {
+        "matched": 25,
+        "total": 29,
+        "recall": 0.8621
+      },
+      "verification": {
+        "predicted_positives": 26,
+        "tp": 24,
+        "fp": 2,
+        "fn": 5,
+        "precision": 0.9231,
+        "recall": 0.8276,
+        "f1": 0.8727,
+        "matched_gold_pairs": [
+          "abitur & matura",
+          "aprikose & marille",
+          "blumenkohl & karfiol",
+          "brötchen & semmel",
+          "bundesheer & bundeswehr",
+          "bundestag & nationalrat",
+          "bundesverfassung & grundgesetz",
+          "erdapfel & kartoffel",
+          "fleischhauer & metzger",
+          "gehsteig & gehweg",
+          "januar & jänner",
+          "johannisbeere & ribisel",
+          "kassa & kasse",
+          "kissen & polster",
+          "krankenhaus & spital",
+          "melange & milchkaffee",
+          "nachlass & verlassenschaft",
+          "obers & sahne",
+          "polizeiinspektion & polizeirevier",
+          "quark & topfen",
+          "rauchfangkehrer & schornsteinfeger",
+          "sackerl & tüte",
+          "stiegenhaus & treppenhaus",
+          "tabakgeschäft & trafik"
+        ]
+      },
+      "fn_stages": {
+        "not_in_distinctive": [
+          "Tomate / Paradeiser",
+          "Pfannkuchen / Palatschinken"
+        ],
+        "missed_by_discovery": [
+          "Tasse / Häferl",
+          "Stuhl / Sessel"
+        ],
+        "dropped_by_grounding": [],
+        "rejected_by_verification": [
+          "Kühlschrank / Eiskasten"
+        ]
+      },
+      "fn_stage_counts": {
+        "not_in_distinctive": 2,
+        "missed_by_discovery": 2,
+        "dropped_by_grounding": 0,
+        "rejected_by_verification": 1
+      },
+      "hard_negatives_passed": {
+        "total": 10,
+        "in_discovery": 6,
+        "in_grounded": 6,
+        "in_verified": 1,
+        "in_discovery_pairs": [
+          "Auto / Fahrzeug",
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Stadt / Dorf",
+          "Brief / Paket",
+          "Vertrag / Rechnung"
+        ],
+        "in_grounded_pairs": [
+          "Auto / Fahrzeug",
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Stadt / Dorf",
+          "Brief / Paket",
+          "Vertrag / Rechnung"
+        ],
+        "verified_pairs": [
+          {
+            "pair": "Polizei / Behörde",
+            "lemma_a": "Polizei",
+            "lemma_b": "Behörde",
+            "relation_type": "functional_equivalent",
+            "confidence": 0.9,
+            "comment": "Polizei und Behörde stehen in einem funktionalen Ober-/Unterbegriffsverhältnis im Kontext."
+          }
+        ]
+      },
+      "counts": {
+        "discovery_pairs": 36,
+        "grounded_pairs": 36,
+        "verified_pairs": 26,
+        "discovery_regionalisms": 9,
+        "grounded_regionalisms": 9,
+        "verified_regionalisms": 9
+      },
+      "verified_pairs": [
+        {
+          "lemma_a": "Abitur",
+          "lemma_b": "Matura",
+          "relation_type": "functional_equivalent",
+          "concept": "Schulabschluss",
+          "meaning": "Reifezeugnis für das Hochschulstudium",
+          "confidence": 1.0,
+          "comment": "Abitur (DE/CH) and Matura (AT/CH) are functional equivalents representing the higher education entrance qualification.",
+          "context_a": "Nach zwölf Schuljahren legt sie ihr Abitur erfolgreich ab .",
+          "context_b": "Nach zwölf Schuljahren legt sie ihre Matura erfolgreich ab ."
+        },
+        {
+          "lemma_a": "Aprikose",
+          "lemma_b": "Marille",
+          "relation_type": "lexical_equivalent",
+          "concept": "Frucht",
+          "meaning": "Steinobstfrucht",
+          "confidence": 1.0,
+          "comment": "Aprikose (DE) and Marille (AT) are standard lexical equivalents for the same fruit.",
+          "context_a": "Auf dem Markt kaufte sie eine reife Aprikose für den Kuchen .",
+          "context_b": "Auf dem Markt kaufte sie eine reife Marille für den Kuchen ."
+        },
+        {
+          "lemma_a": "Blumenkohl",
+          "lemma_b": "Karfiol",
+          "relation_type": "lexical_equivalent",
+          "concept": "Gemüse",
+          "meaning": "Brassica oleracea var. botrytis",
+          "confidence": 1.0,
+          "comment": "Blumenkohl (DE/CH) and Karfiol (AT) are lexical equivalents for cauliflower.",
+          "context_a": "Der Koch kauft auf dem Markt einen Blumenkohl .",
+          "context_b": "Der Koch kauft auf dem Markt einen Karfiol ."
+        },
+        {
+          "lemma_a": "Brötchen",
+          "lemma_b": "Semmel",
+          "relation_type": "lexical_equivalent",
+          "concept": "Backware",
+          "meaning": "kleines Weißbrot",
+          "confidence": 1.0,
+          "comment": "Brötchen (DE) and Semmel (AT/Bavaria) are lexical equivalents for a small bread roll.",
+          "context_a": "Zum Frühstück gab es ein warmes Brötchen mit Butter und Honig .",
+          "context_b": "Zum Frühstück gab es eine warme Semmel mit Butter und Honig ."
+        },
+        {
+          "lemma_a": "Bundestag",
+          "lemma_b": "Nationalrat",
+          "relation_type": "functional_equivalent",
+          "concept": "Parlament",
+          "meaning": "das nationale Parlament",
+          "confidence": 1.0,
+          "comment": "Bundestag (DE) and Nationalrat (AT) are functional equivalents as the respective lower houses of parliament.",
+          "context_a": "Am Donnerstag debattierte der Bundestag über den neuen Gesetzentwurf .",
+          "context_b": "Am Donnerstag debattierte der Nationalrat über den neuen Gesetzentwurf ."
+        },
+        {
+          "lemma_a": "Bundeswehr",
+          "lemma_b": "Bundesheer",
+          "relation_type": "lexical_equivalent",
+          "concept": "Streitkräfte",
+          "meaning": "Militär des Staates",
+          "confidence": 0.9,
+          "comment": "Bundeswehr (DE) and Bundesheer (AT) are functional equivalents representing the respective national armed forces.",
+          "context_a": "Bei schwerem Hochwasser leistet die Bundeswehr schnelle Katastrophenhilfe .",
+          "context_b": "Bei schwerem Hochwasser leistet das Bundesheer schnelle Katastrophenhilfe ."
+        },
+        {
+          "lemma_a": "Grundgesetz",
+          "lemma_b": "Bundesverfassung",
+          "relation_type": "functional_equivalent",
+          "concept": "Verfassung",
+          "meaning": "das fundamentale Staatsgesetz",
+          "confidence": 1.0,
+          "comment": "Grundgesetz (DE) and Bundesverfassung (CH/AT contextually) are functional equivalents as the fundamental constitution.",
+          "context_a": "Die Meinungsfreiheit ist ausdrücklich im Grundgesetz verankert .",
+          "context_b": "Die Meinungsfreiheit ist ausdrücklich in der Bundesverfassung verankert ."
+        },
+        {
+          "lemma_a": "Gehweg",
+          "lemma_b": "Gehsteig",
+          "relation_type": "lexical_equivalent",
+          "concept": "Verkehrsweg",
+          "meaning": "Fußgängerweg neben der Fahrbahn",
+          "confidence": 1.0,
+          "comment": "Gehweg (DE) and Gehsteig (AT/CH) are lexical equivalents for sidewalk/pavement.",
+          "context_a": "Bei starkem Schneefall müssen Anwohner den Gehweg früh räumen .",
+          "context_b": "Bei starkem Schneefall müssen Anwohner den Gehsteig früh räumen ."
+        },
+        {
+          "lemma_a": "Januar",
+          "lemma_b": "Jänner",
+          "relation_type": "lexical_equivalent",
+          "concept": "Monat",
+          "meaning": "erster Monat des Jahres",
+          "confidence": 1.0,
+          "comment": "Januar (DE/CH) and Jänner (AT) are regional lexical variants for the month of January.",
+          "context_a": "Im Januar beginnt das neue Haushaltsjahr des Ministeriums .",
+          "context_b": "Im Jänner beginnt das neue Haushaltsjahr des Ministeriums ."
+        },
+        {
+          "lemma_a": "Johannisbeere",
+          "lemma_b": "Ribisel",
+          "relation_type": "lexical_equivalent",
+          "concept": "Frucht",
+          "meaning": "Beerenobst",
+          "confidence": 1.0,
+          "comment": "Johannisbeere (DE) and Ribisel (AT) are lexical equivalents for currants.",
+          "context_a": "Im Garten wächst eine Johannisbeere neben dem Zaun .",
+          "context_b": "Im Garten wächst eine Ribisel neben dem Zaun ."
+        },
+        {
+          "lemma_a": "Kartoffel",
+          "lemma_b": "Erdapfel",
+          "relation_type": "lexical_equivalent",
+          "concept": "Gemüse",
+          "meaning": "Solanum tuberosum",
+          "confidence": 1.0,
+          "comment": "Kartoffel (DE) and Erdapfel (AT) are lexical equivalents for potato.",
+          "context_a": "Der Landwirt liefert wöchentlich eine frische Kartoffel an die Kantine .",
+          "context_b": "Der Landwirt liefert wöchentlich einen frischen Erdapfel an die Kantine ."
+        },
+        {
+          "lemma_a": "Kasse",
+          "lemma_b": "Kassa",
+          "relation_type": "lexical_equivalent",
+          "concept": "Zahlstelle",
+          "meaning": "Ort der Bezahlung / Kasse",
+          "confidence": 1.0,
+          "comment": "Kasse (DE/CH) und Kassa (AT) sind echte lexikalische Entsprechungen für den Bezahlort.",
+          "context_a": "An der Kasse warteten die Kunden in einer langen Schlange .",
+          "context_b": "An der Kassa warteten die Kunden in einer langen Schlange ."
+        },
+        {
+          "lemma_a": "Kissen",
+          "lemma_b": "Polster",
+          "relation_type": "lexical_equivalent",
+          "concept": "Heimtextilien",
+          "meaning": "Kopfkissen",
+          "confidence": 1.0,
+          "comment": "Kissen (DE/CH) und Polster (AT) sind gängige Synonyme für Kopfkissen.",
+          "context_a": "Das Hotel tauscht regelmäßig alle Kissen in den Gästezimmern aus .",
+          "context_b": "Das Hotel tauscht regelmäßig alle Polster in den Gästezimmern aus ."
+        },
+        {
+          "lemma_a": "Krankenhaus",
+          "lemma_b": "Spital",
+          "relation_type": "lexical_equivalent",
+          "concept": "Gesundheitseinrichtung",
+          "meaning": "Klinik, Hospital",
+          "confidence": 1.0,
+          "comment": "Krankenhaus (DE) und Spital (CH/AT) sind lexikalische Entsprechungen.",
+          "context_a": "Nach dem Unfall wurde der Verletzte in ein Krankenhaus gebracht .",
+          "context_b": "Nach dem Unfall wurde der Verletzte in ein Spital gebracht ."
+        },
+        {
+          "lemma_a": "Metzger",
+          "lemma_b": "Fleischhauer",
+          "relation_type": "lexical_equivalent",
+          "concept": "Beruf",
+          "meaning": "Fleischer",
+          "confidence": 1.0,
+          "comment": "Metzger (DE) und Fleischhauer (AT) sind exakte Entsprechungen für den Fleischer.",
+          "context_a": "Die Familie bestellt den Sonntagsbraten beim örtlichen Metzger .",
+          "context_b": "Die Familie bestellt den Sonntagsbraten beim örtlichen Fleischhauer ."
+        },
+        {
+          "lemma_a": "Milchkaffee",
+          "lemma_b": "Melange",
+          "relation_type": "functional_equivalent",
+          "concept": "Getränk",
+          "meaning": "Kaffee mit Milch",
+          "confidence": 0.9,
+          "comment": "Milchkaffee und die österreichische Melange sind funktionale Entsprechungen als Kaffeegetränk mit Milch.",
+          "context_a": "Zum Frühstück bestellt sie einen Milchkaffee .",
+          "context_b": "Zum Frühstück bestellt sie eine Melange ."
+        },
+        {
+          "lemma_a": "Nachlass",
+          "lemma_b": "Verlassenschaft",
+          "relation_type": "lexical_equivalent",
+          "concept": "Erbrecht",
+          "meaning": "Erbmasse, Nachlass",
+          "confidence": 1.0,
+          "comment": "Nachlass (DE) und Verlassenschaft (AT) sind juristische Entsprechungen für die Erbmasse.",
+          "context_a": "Das Gericht eröffnete den Nachlass des Verstorbenen .",
+          "context_b": "Das Gericht eröffnete die Verlassenschaft des Verstorbenen ."
+        },
+        {
+          "lemma_a": "Polizei",
+          "lemma_b": "Behörde",
+          "relation_type": "functional_equivalent",
+          "concept": "Institution",
+          "meaning": "staatliche Vollzugs- oder Verwaltungsbehörde",
+          "confidence": 0.9,
+          "comment": "Polizei und Behörde stehen in einem funktionalen Ober-/Unterbegriffsverhältnis im Kontext.",
+          "context_a": "Die Polizei informierte die Bürger über die Sperrung .",
+          "context_b": "Die Behörde informierte die Bürger über die Sperrung ."
+        },
+        {
+          "lemma_a": "Polizeirevier",
+          "lemma_b": "Polizeiinspektion",
+          "relation_type": "lexical_equivalent",
+          "concept": "Dienststelle",
+          "meaning": "Polizeidienststelle",
+          "confidence": 1.0,
+          "comment": "Polizeirevier (DE) und Polizeiinspektion (AT) sind institutionelle Entsprechungen.",
+          "context_a": "Die Zeugin erstattete ihre Anzeige direkt beim nächsten Polizeirevier .",
+          "context_b": "Die Zeugin erstattete ihre Anzeige direkt bei der nächsten Polizeiinspektion ."
+        },
+        {
+          "lemma_a": "Quark",
+          "lemma_b": "Topfen",
+          "relation_type": "lexical_equivalent",
+          "concept": "Milchprodukt",
+          "meaning": "Frischkäse",
+          "confidence": 1.0,
+          "comment": "Quark (DE) und Topfen (AT) sind exakte lexikalische Entsprechungen.",
+          "context_a": "Das traditionelle Rezept verlangt frischen Quark und Rosinen .",
+          "context_b": "Das traditionelle Rezept verlangt frischen Topfen und Rosinen ."
+        },
+        {
+          "lemma_a": "Sahne",
+          "lemma_b": "Obers",
+          "relation_type": "lexical_equivalent",
+          "concept": "Milchprodukt",
+          "meaning": "Rahm",
+          "confidence": 1.0,
+          "comment": "Sahne (DE) und Obers (AT) sind lexikalische Entsprechungen.",
+          "context_a": "Die Sahne wird für die Torte steif geschlagen .",
+          "context_b": "Das Obers wird für die Torte steif geschlagen ."
+        },
+        {
+          "lemma_a": "Schornsteinfeger",
+          "lemma_b": "Rauchfangkehrer",
+          "relation_type": "lexical_equivalent",
+          "concept": "Beruf",
+          "meaning": "Schornsteinfeger",
+          "confidence": 1.0,
+          "comment": "Schornsteinfeger (DE) und Rauchfangkehrer (AT) sind exakte Entsprechungen.",
+          "context_a": "Einmal jährlich prüft der Schornsteinfeger alle Heizungsanlagen .",
+          "context_b": "Einmal jährlich prüft der Rauchfangkehrer alle Heizungsanlagen ."
+        },
+        {
+          "lemma_a": "Tabakgeschäft",
+          "lemma_b": "Trafik",
+          "relation_type": "lexical_equivalent",
+          "concept": "Geschäft",
+          "meaning": "Laden für Tabakwaren und Zeitschriften",
+          "confidence": 1.0,
+          "comment": "Klassisches Synonym / Regionalismus (DE/AT) für Tabakwarengeschäft.",
+          "context_a": "Die Zeitung kauft er jeden Morgen im Tabakgeschäft .",
+          "context_b": "Die Zeitung kauft er jeden Morgen in der Trafik ."
+        },
+        {
+          "lemma_a": "Tomate",
+          "lemma_b": "Paradeis",
+          "relation_type": "lexical_equivalent",
+          "concept": "Gemüse",
+          "meaning": "Solanum lycopersicum",
+          "confidence": 1.0,
+          "comment": "Korrekte lexikalische Entsprechung (DE Tomate vs. AT Paradeiser/Paradeis).",
+          "context_a": "Für die Suppe schneidet sie eine reife Tomate in kleine Würfel .",
+          "context_b": "Für die Suppe schneidet sie einen reifen Paradeiser in kleine Würfel ."
+        },
+        {
+          "lemma_a": "Treppenhaus",
+          "lemma_b": "Stiegenhaus",
+          "relation_type": "lexical_equivalent",
+          "concept": "Architektur",
+          "meaning": "Treppenraum",
+          "confidence": 1.0,
+          "comment": "Klassischer regionaler Unterschied (DE Treppenhaus vs. AT Stiegenhaus).",
+          "context_a": "Die Hausverwaltung lässt das Treppenhaus im Herbst renovieren .",
+          "context_b": "Die Hausverwaltung lässt das Stiegenhaus im Herbst renovieren ."
+        },
+        {
+          "lemma_a": "Tüte",
+          "lemma_b": "Sackerl",
+          "relation_type": "lexical_equivalent",
+          "concept": "Verpackung",
+          "meaning": "Plastik- oder Papiertüte",
+          "confidence": 1.0,
+          "comment": "Klassischer regionaler Unterschied (DE Tüte vs. AT Sackerl).",
+          "context_a": "Im Geschäft verzichtete der Kunde auf eine Tüte aus Plastik .",
+          "context_b": "Im Geschäft verzichtete der Kunde auf ein Sackerl aus Plastik ."
+        }
+      ],
+      "verified_regionalisms": [
+        {
+          "side": "A",
+          "lemma": "Bundestag",
+          "country": "DE",
+          "meaning": "Parlament der Bundesrepublik Deutschland",
+          "confidence": 1.0,
+          "comment": "Bundestag ist korrekt als Regionalismus/Institution für Deutschland (DE) zugeordnet.",
+          "context": "Am Donnerstag debattierte der Bundestag über den neuen Gesetzentwurf ."
+        },
+        {
+          "side": "A",
+          "lemma": "Bundeswehr",
+          "country": "DE",
+          "meaning": "Streitkräfte der Bundesrepublik Deutschland",
+          "confidence": 1.0,
+          "comment": "Bundeswehr ist korrekt den Streitkräften von DE zugeordnet.",
+          "context": "Bei schwerem Hochwasser leistet die Bundeswehr schnelle Katastrophenhilfe ."
+        },
+        {
+          "side": "A",
+          "lemma": "Grundgesetz",
+          "country": "DE",
+          "meaning": "Verfassung der Bundesrepublik Deutschland",
+          "confidence": 1.0,
+          "comment": "Grundgesetz ist korrekt als Verfassung für DE zugeordnet.",
+          "context": "Die Meinungsfreiheit ist ausdrücklich im Grundgesetz verankert ."
+        },
+        {
+          "side": "B",
+          "lemma": "Bundesheer",
+          "country": "AT",
+          "meaning": "Streitkräfte der Republik Österreich",
+          "confidence": 1.0,
+          "comment": "Bundesheer ist korrekt den Streitkräften von AT zugeordnet.",
+          "context": "Bei schwerem Hochwasser leistet das Bundesheer schnelle Katastrophenhilfe ."
+        },
+        {
+          "side": "B",
+          "lemma": "Bundesverfassung",
+          "country": "AT",
+          "meaning": "Verfassung der Republik Österreich",
+          "confidence": 1.0,
+          "comment": "Bundesverfassung ist korrekt der Verfassung von AT zugeordnet (wobei in AT oft Bundes-Verfassungsgesetz, aber im Kontext absolut passend).",
+          "context": "Die Meinungsfreiheit ist ausdrücklich in der Bundesverfassung verankert ."
+        },
+        {
+          "side": "B",
+          "lemma": "Nationalrat",
+          "country": "AT",
+          "meaning": "Parlament der Republik Österreich (erste Kammer)",
+          "confidence": 1.0,
+          "comment": "Nationalrat ist korrekt dem österreichischen Parlament (AT) zugeordnet.",
+          "context": "Am Donnerstag debattierte der Nationalrat über den neuen Gesetzentwurf ."
+        },
+        {
+          "side": "B",
+          "lemma": "Trafik",
+          "country": "AT",
+          "meaning": "Tabakwarengeschäft, Kiosk",
+          "confidence": 1.0,
+          "comment": "Trafik ist ein klassischer österreichischer Regionalismus für Tabakgeschäft/Kiosk.",
+          "context": "Die Zeitung kauft er jeden Morgen in der Trafik ."
+        },
+        {
+          "side": "B",
+          "lemma": "Verlassenschaft",
+          "country": "AT",
+          "meaning": "Nachlass",
+          "confidence": 1.0,
+          "comment": "Verlassenschaft ist der korrekte österreichische Rechtsbegriff für Nachlass.",
+          "context": "Das Gericht eröffnete die Verlassenschaft des Verstorbenen ."
+        },
+        {
+          "side": "B",
+          "lemma": "Jänner",
+          "country": "AT",
+          "meaning": "Januar",
+          "confidence": 1.0,
+          "comment": "Jänner ist die in Österreich übliche Standardbezeichnung für den Monat Januar.",
+          "context": "Im Jänner beginnt das neue Haushaltsjahr des Ministeriums ."
+        }
+      ],
+      "rejected": [
+        {
+          "type": "pair",
+          "lemma_a": "Auto",
+          "lemma_b": "Fahrzeug",
+          "lemma": "",
+          "relation_type": "functional_equivalent",
+          "country": "",
+          "meaning": "Kraftfahrzeug",
+          "context_a": "Das geparkte Auto blockierte die schmale Einfahrt .",
+          "context_b": "Das geparkte Fahrzeug blockierte die schmale Einfahrt .",
+          "context": "",
+          "confidence": 0.9,
+          "reason": "Auto is a specific type of motor vehicle, whereas Fahrzeug is a hypernym (any vehicle). Not true functional equivalents in strict terms."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "beteiligter",
+          "lemma_b": "betroffen",
+          "lemma": "",
+          "relation_type": "functional_equivalent",
+          "country": "",
+          "meaning": "in eine Sache involvierte Person/Partei",
+          "context_a": "Der zuständige Richter befragte alle Beteiligten sehr gründlich .",
+          "context_b": "Der betroffene Patient erklärte den weiteren Ablauf genau .",
+          "context": "",
+          "confidence": 1.0,
+          "reason": "Beteiligter (involved person/party) and betroffener (affected person) have distinct meanings and legal/factual implications."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Brief",
+          "lemma_b": "Paket",
+          "lemma": "",
+          "relation_type": "functional_equivalent",
+          "country": "",
+          "meaning": "postalische Sendung",
+          "context_a": "Der Zusteller brachte den eingeschriebenen Brief am Vormittag .",
+          "context_b": "Der Zusteller brachte das versicherte Paket am Vormittag .",
+          "context": "",
+          "confidence": 1.0,
+          "reason": "Brief (letter) and Paket (parcel) are entirely different types of postal shipments."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Gesetz",
+          "lemma_b": "Verordnung",
+          "lemma": "",
+          "relation_type": "functional_equivalent",
+          "country": "",
+          "meaning": "rechtliche Regelung",
+          "context_a": "Das neue Gesetz tritt ab dem nächsten Monat in Kraft .",
+          "context_b": "Die neue Verordnung tritt ab dem nächsten Monat in Kraft .",
+          "context": "",
+          "confidence": 1.0,
+          "reason": "Gesetz (statute/act passed by parliament) and Verordnung (secondary legislation/regulation issued by the executive) are legally distinct."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Kühlschrank",
+          "lemma_b": "eiskasten",
+          "lemma": "",
+          "relation_type": "lexical_equivalent",
+          "country": "",
+          "meaning": "Kühlgerät",
+          "context_a": "Die Medikamente müssen dauerhaft im Kühlschrank gelagert werden .",
+          "context_b": "Die Medikamente müssen dauerhaft im Eiskasten gelagert werden .",
+          "context": "",
+          "confidence": 0.9,
+          "reason": "Lemma b 'eiskasten' ist kleingeschrieben und in Österreich sagt man üblicherweise 'Eiskasten' (groß)."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "lagern",
+          "lemma_b": "lageren",
+          "lemma": "",
+          "relation_type": "lexical_equivalent",
+          "country": "",
+          "meaning": "aufbewahren, lagern",
+          "context_a": "Die Medikamente müssen dauerhaft im Kühlschrank gelagert werden .",
+          "context_b": "Die Medikamente müssen dauerhaft im Eiskasten gelagert werden .",
+          "context": "",
+          "confidence": 0.9,
+          "reason": "Lemma b 'lageren' ist orthografisch falsch (korrekt: lagern)."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Pfannkuchen",
+          "lemma_b": "Palatschink",
+          "lemma": "",
+          "relation_type": "lexical_equivalent",
+          "country": "",
+          "meaning": "Eierkuchen",
+          "context_a": "Am Sonntag backt die Großmutter Pfannkuchen mit Marmelade .",
+          "context_b": "Am Sonntag backt die Großmutter Palatschinken mit Marmelade .",
+          "context": "",
+          "confidence": 0.9,
+          "reason": "Lemma b 'Palatschink' ist Singular, im Kontext steht aber 'Palatschinken' (Plural), was nicht zu Lemma b passt."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Stadt",
+          "lemma_b": "Dorf",
+          "lemma": "",
+          "relation_type": "functional_equivalent",
+          "country": "",
+          "meaning": "Siedlungsform",
+          "context_a": "Die wachsende Stadt plant eine neue Buslinie ins Zentrum .",
+          "context_b": "Das wachsende Dorf plant eine neue Buslinie ins Zentrum .",
+          "context": "",
+          "confidence": 1.0,
+          "reason": "Stadt und Dorf sind Antonyme, keine funktionalen Äquivalente."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "unterschrieben",
+          "lemma_b": "eingegangen",
+          "lemma": "",
+          "relation_type": "functional_equivalent",
+          "country": "",
+          "meaning": "Status von amtlichen Schreiben",
+          "context_a": "Die Buchhaltung prüfte den unterschriebenen Vertrag noch einmal .",
+          "context_b": "Die Buchhaltung prüfte die eingegangene Rechnung noch einmal .",
+          "context": "",
+          "confidence": 0.9,
+          "reason": "Falsche Äquivalenz: 'unterschrieben' (Status) und 'eingegangen' (Eingangsstatus) sind völlig unterschiedliche Begriffe."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Vertrag",
+          "lemma_b": "Rechnung",
+          "lemma": "",
+          "relation_type": "functional_equivalent",
+          "country": "",
+          "meaning": "finanzielles oder rechtliches Dokument",
+          "context_a": "Die Buchhaltung prüfte den unterschriebenen Vertrag noch einmal .",
+          "context_b": "Die Buchhaltung prüfte die eingegangene Rechnung noch einmal .",
+          "context": "",
+          "confidence": 0.9,
+          "reason": "Falsche Äquivalenz: 'Vertrag' und 'Rechnung' sind unterschiedliche juristische und finanzielle Dokumente."
+        }
+      ],
+      "db_path": "/tmp/lingva_eval_discovery_synthetic_4x9n7g1y/eval_discovery_synthetic.db",
+      "elapsed_sec": 19.96
+    },
+    "realistic": {
+      "dataset": "realistic",
+      "documents": {
+        "a": {
+          "id": 1,
+          "filename": "DE_bericht.txt",
+          "country": "DE",
+          "external_code": null
+        },
+        "b": {
+          "id": 2,
+          "filename": "AT_bericht.txt",
+          "country": "AT",
+          "external_code": null
+        }
+      },
+      "gold": {
+        "positives": 15,
+        "hard_negatives": 10
+      },
+      "payload": {
+        "terms_a": 113,
+        "terms_b": 97
+      },
+      "distinctive_recall": {
+        "matched": 11,
+        "total": 15,
+        "recall": 0.7333
+      },
+      "discovery_recall": {
+        "matched": 11,
+        "total": 15,
+        "recall": 0.7333
+      },
+      "grounded_recall": {
+        "matched": 11,
+        "total": 15,
+        "recall": 0.7333
+      },
+      "verification": {
+        "predicted_positives": 15,
+        "tp": 9,
+        "fp": 6,
+        "fn": 6,
+        "precision": 0.6,
+        "recall": 0.6,
+        "f1": 0.6,
+        "matched_gold_pairs": [
+          "aprikose & marille",
+          "brötchen & semmel",
+          "bundestag & nationalrat",
+          "bundesverfassung & grundgesetz",
+          "fleischhauer & metzger",
+          "obers & sahne",
+          "polizeiinspektion & polizeirevier",
+          "quark & topfen",
+          "rauchfangkehrer & schornsteinfeger"
+        ]
+      },
+      "fn_stages": {
+        "not_in_distinctive": [
+          "Krankenhaus / Spital",
+          "Treppenhaus / Stiegenhaus",
+          "Kartoffel / Erdapfel",
+          "Gehweg / Gehsteig"
+        ],
+        "missed_by_discovery": [],
+        "dropped_by_grounding": [],
+        "rejected_by_verification": [
+          "Januar / Jänner",
+          "Bundeswehr / Bundesheer"
+        ]
+      },
+      "fn_stage_counts": {
+        "not_in_distinctive": 4,
+        "missed_by_discovery": 0,
+        "dropped_by_grounding": 0,
+        "rejected_by_verification": 2
+      },
+      "hard_negatives_passed": {
+        "total": 10,
+        "in_discovery": 2,
+        "in_grounded": 2,
+        "in_verified": 1,
+        "in_discovery_pairs": [
+          "Auto / Fahrzeug",
+          "Arzt / Patient"
+        ],
+        "in_grounded_pairs": [
+          "Auto / Fahrzeug",
+          "Arzt / Patient"
+        ],
+        "verified_pairs": [
+          {
+            "pair": "Auto / Fahrzeug",
+            "lemma_a": "Auto",
+            "lemma_b": "Fahrzeug",
+            "relation_type": "functional_equivalent",
+            "confidence": 0.9,
+            "comment": "Functional equivalence in context (car vs general vehicle)."
+          }
+        ]
+      },
+      "counts": {
+        "discovery_pairs": 23,
+        "grounded_pairs": 23,
+        "verified_pairs": 15,
+        "discovery_regionalisms": 0,
+        "grounded_regionalisms": 0,
+        "verified_regionalisms": 0
+      },
+      "verified_pairs": [
+        {
+          "lemma_a": "Amt",
+          "lemma_b": "Behörde",
+          "relation_type": "functional_equivalent",
+          "concept": "government agency",
+          "meaning": "Staatliche oder kommunale Dienststelle",
+          "confidence": 0.95,
+          "comment": "Synonymic use in general administrative contexts.",
+          "context_a": "Der Brief erreichte das Amt erst gestern , der Vertrag wurde nicht verlängert .",
+          "context_b": "Die Behörde informierte über die Sperrung ."
+        },
+        {
+          "lemma_a": "Anfang",
+          "lemma_b": "Beginn",
+          "relation_type": "lexical_equivalent",
+          "concept": "start",
+          "meaning": "Der Start oder Anfang von etwas",
+          "confidence": 0.95,
+          "comment": "Lexical equivalents / standard synonyms in temporal contexts.",
+          "context_a": "Der Rechenschaftsbericht der Stadtverwaltung liegt seit Anfang Januar vor und umfasst mehr als zweihundert Seiten .",
+          "context_b": "Wer den Bericht des Bezirks liest , stößt gleich zu Beginn auf eine Zahl , die überrascht :"
+        },
+        {
+          "lemma_a": "Aprikose",
+          "lemma_b": "Marille",
+          "relation_type": "lexical_equivalent",
+          "concept": "apricot",
+          "meaning": "Obstsorte (DE: Aprikose, AT: Marille)",
+          "confidence": 0.98,
+          "comment": "Classic regional variant: DE Aprikose, AT Marille.",
+          "context_a": "Für das Buffet am Sonntag verlangt der Koch eine reife Aprikose , frischen Quark und geschlagene Sahne .",
+          "context_b": "Ein eigener Absatz dreht sich um die Marille :"
+        },
+        {
+          "lemma_a": "Auto",
+          "lemma_b": "Fahrzeug",
+          "relation_type": "functional_equivalent",
+          "concept": "vehicle",
+          "meaning": "Kraftfahrzeug",
+          "confidence": 0.9,
+          "comment": "Functional equivalence in context (car vs general vehicle).",
+          "context_a": "Ein altes Haus am Stadtrand steht vor dem Abriss , das geparkte Auto versperrte zuletzt die Zufahrt .",
+          "context_b": "Ein Fahrzeug der Gemeinde blockierte kurzzeitig die Einfahrt ."
+        },
+        {
+          "lemma_a": "beraten",
+          "lemma_b": "befassen",
+          "relation_type": "functional_equivalent",
+          "concept": "consult / deal with",
+          "meaning": "Sich mit einer Sache besprechend auseinandersetzen",
+          "confidence": 0.95,
+          "comment": "Functional equivalents for parliamentary reading/discussion.",
+          "context_a": "Der Bundestag hat den Entwurf in erster Lesung beraten ;",
+          "context_b": "Der Nationalrat befasst sich in der kommenden Sitzung mit dem Vorhaben ."
+        },
+        {
+          "lemma_a": "Brötchen",
+          "lemma_b": "Semmel",
+          "relation_type": "lexical_equivalent",
+          "concept": "bread roll",
+          "meaning": "Kleines Weißbrot (DE: Brötchen, AT: Semmel)",
+          "confidence": 0.98,
+          "comment": "Classic regional variant: DE Brötchen, AT Semmel.",
+          "context_a": "Zum Frühstück reichte man den Beschäftigten warme Brötchen mit Butter .",
+          "context_b": "Für die Jause gibt es eine Semmel mit Butter und ein Glas Obers ."
+        },
+        {
+          "lemma_a": "Bundestag",
+          "lemma_b": "Nationalrat",
+          "relation_type": "functional_equivalent",
+          "concept": "parliament",
+          "meaning": "Das nationale Parlament (DE: Bundestag, AT: Nationalrat)",
+          "confidence": 0.98,
+          "comment": "Functional equivalent: national parliaments of DE and AT.",
+          "context_a": "Der Bundestag hat den Entwurf in erster Lesung beraten ;",
+          "context_b": "Der Nationalrat befasst sich in der kommenden Sitzung mit dem Vorhaben ."
+        },
+        {
+          "lemma_a": "Grundgesetz",
+          "lemma_b": "Bundesverfassung",
+          "relation_type": "functional_equivalent",
+          "concept": "constitution",
+          "meaning": "Das Grundgesetz bzw. die Verfassung des Staates",
+          "confidence": 0.95,
+          "comment": "Functional equivalents: basic laws / constitutions of DE and CH.",
+          "context_a": "Das Grundgesetz schützt die Meinungsfreiheit ausdrücklich , darauf verweist der Bericht an mehreren Stellen .",
+          "context_b": "Die Bundesverfassung garantiert die freie Rede ;"
+        },
+        {
+          "lemma_a": "Krankenhaus",
+          "lemma_b": "Spitäler",
+          "relation_type": "lexical_equivalent",
+          "concept": "hospital",
+          "meaning": "Klinik / Anstalt zur stationären Krankenpflege",
+          "confidence": 0.98,
+          "comment": "Krankenhaus und Spitäler (Plural von Spital) sind vollständige Synonyme in der stationären Krankenpflege, besonders in AT/CH.",
+          "context_a": "Für die Sanierung der beiden Krankenhäuser sind insgesamt vierzig Millionen Euro vorgesehen .",
+          "context_b": "Auffällig ist der hohe Anteil , der in die Erneuerung der Spitäler fließt ."
+        },
+        {
+          "lemma_a": "Metzger",
+          "lemma_b": "Fleischhauer",
+          "relation_type": "lexical_equivalent",
+          "concept": "butcher",
+          "meaning": "Fleischer / Schlachter (DE: Metzger, AT: Fleischhauer)",
+          "confidence": 0.99,
+          "comment": "Metzger (DE) und Fleischhauer (AT) sind diatopische Synonyme für dieselbe Berufsbezeichnung.",
+          "context_a": "Beim Metzger um die Ecke kauft die Küche regelmäßig Hackfleisch .",
+          "context_b": "Beim Fleischhauer bedankt man sich ausdrücklich , beim Rauchfangkehrer ebenso ;"
+        },
+        {
+          "lemma_a": "Polizeirevier",
+          "lemma_b": "Polizeiinspektion",
+          "relation_type": "lexical_equivalent",
+          "concept": "police station",
+          "meaning": "Örtliche Polizeidienststelle (DE: Polizeirevier, AT: Polizeiinspektion)",
+          "confidence": 0.99,
+          "comment": "Polizeirevier (DE) und Polizeiinspektion (AT) sind korrespondierende Bezeichnungen für die lokale Polizeidienststelle.",
+          "context_a": "Die Anzeige nimmt das nächste Polizeirevier entgegen .",
+          "context_b": "Anzeigen nimmt die nächste Polizeiinspektion entgegen ."
+        },
+        {
+          "lemma_a": "Quark",
+          "lemma_b": "Topfen",
+          "relation_type": "lexical_equivalent",
+          "concept": "curd / cottage cheese",
+          "meaning": "Milchprodukt (DE: Quark, AT: Topfen)",
+          "confidence": 0.99,
+          "comment": "Quark (DE) und Topfen (AT) bezeichnen exakt dasselbe Milchprodukt in unterschiedlichen Sprachräumen.",
+          "context_a": "Für das Buffet am Sonntag verlangt der Koch eine reife Aprikose , frischen Quark und geschlagene Sahne .",
+          "context_b": "Erdäpfel und Topfen kommen weiterhin aus der Region ."
+        },
+        {
+          "lemma_a": "Schornsteinfeger",
+          "lemma_b": "Rauchfangkehrer",
+          "relation_type": "lexical_equivalent",
+          "concept": "chimney sweep",
+          "meaning": "Schornsteinfeger (DE: Schornsteinfeger, AT: Rauchfangkehrer)",
+          "confidence": 0.99,
+          "comment": "Schornsteinfeger (DE) und Rauchfangkehrer (AT) sind bekannte diatopische Entsprechungen.",
+          "context_a": "Einmal im Jahr kontrolliert der Schornsteinfeger die Heizungen aller öffentlichen Gebäude .",
+          "context_b": "Beim Fleischhauer bedankt man sich ausdrücklich , beim Rauchfangkehrer ebenso ;"
+        },
+        {
+          "lemma_a": "Sahne",
+          "lemma_b": "Obers",
+          "relation_type": "lexical_equivalent",
+          "concept": "cream",
+          "meaning": "Rahm / Sahne (DE: Sahne, AT: Obers)",
+          "confidence": 0.99,
+          "comment": "Sahne (DE) und Obers (AT) sind die klassischen regionalen Varianten für Rahm.",
+          "context_a": "Für das Buffet am Sonntag verlangt der Koch eine reife Aprikose , frischen Quark und geschlagene Sahne .",
+          "context_b": "Für die Jause gibt es eine Semmel mit Butter und ein Glas Obers ."
+        },
+        {
+          "lemma_a": "Treppenhäuser",
+          "lemma_b": "Stiegenhäuser",
+          "relation_type": "lexical_equivalent",
+          "concept": "stairwell",
+          "meaning": "Treppenhaus (DE: Treppenhaus, AT: Stiegenhaus)",
+          "confidence": 0.99,
+          "comment": "Treppenhaus (DE) und Stiegenhaus (AT/CH) sind diatopische Synonyme.",
+          "context_a": "In den Treppenhäusern der Schulen wurden neue Beleuchtungen montiert , was die Verwaltung als Beitrag zum Klimaschutz wertet .",
+          "context_b": "In den Stiegenhäusern der Amtsgebäude hat man zuerst die Leitungen ausgetauscht ."
+        }
+      ],
+      "verified_regionalisms": [],
+      "rejected": [
+        {
+          "type": "pair",
+          "lemma_a": "Arzt",
+          "lemma_b": "Patient",
+          "lemma": "",
+          "relation_type": "functional_equivalent",
+          "country": "",
+          "meaning": "Medizinischer Bereich / Akteure im Gesundheitswesen",
+          "context_a": "Der behandelnde Arzt empfahl eine Kur ;",
+          "context_b": "Der Patient wurde noch in der Nacht operiert .",
+          "context": "",
+          "confidence": 0.95,
+          "reason": "Doctor and patient are different roles in the healthcare system, not functional equivalents."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Beitrag",
+          "lemma_b": "Anteil",
+          "lemma": "",
+          "relation_type": "functional_equivalent",
+          "country": "",
+          "meaning": "Finanzieller oder ideeller Beitrag/Anteil",
+          "context_a": "In den Treppenhäusern der Schulen wurden neue Beleuchtungen montiert , was die Verwaltung als Beitrag zum Klimaschutz wertet .",
+          "context_b": "Auffällig ist der hohe Anteil , der in die Erneuerung der Spitäler fließt .",
+          "context": "",
+          "confidence": 0.9,
+          "reason": "Beitrag (contribution) and Anteil (share) have different meanings."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Bundeswehr",
+          "lemma_b": "Bundesheer",
+          "lemma": "",
+          "relation_type": "lexical_equivalent",
+          "country": "",
+          "meaning": "Nationale Streitkräfte (DE: Bundeswehr, AT: Bundesheer)",
+          "context_a": "Bei Hochwasser leistet die Bundeswehr schnelle Hilfe , zuletzt im vergangenen Herbst .",
+          "context_b": "bei Unwettern hilft das Bundesheer .",
+          "context": "",
+          "confidence": 0.9,
+          "reason": "Marked as lexical_equivalent, but they are country-specific terms (regional equivalents/institutions), not direct lexical equivalents."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Gehwege",
+          "lemma_b": "Gehsteig",
+          "lemma": "",
+          "relation_type": "lexical_equivalent",
+          "country": "",
+          "meaning": "Fußweg neben der Straße (DE: Gehweg, AT: Gehsteig)",
+          "context_a": "Die Gehwege vor den Grundstücken räumt der Winterdienst seit dem ersten Schneefall täglich .",
+          "context_b": "Entlang des Baches führt ein neuer Gehsteig , der noch vor dem Winter fertiggestellt werden soll .",
+          "context": "",
+          "confidence": 0.9,
+          "reason": "Marked as lexical_equivalent, but Gehweg (DE) and Gehsteig (AT) are regional variants."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Grundstück",
+          "lemma_b": "Wohnung",
+          "lemma": "",
+          "relation_type": "functional_equivalent",
+          "country": "",
+          "meaning": "Immobilien- und Liegenschaftsbezug",
+          "context_a": "Die Gehwege vor den Grundstücken räumt der Winterdienst seit dem ersten Schneefall täglich .",
+          "context_b": "Die alte Wohnung im ersten Stock wird saniert .",
+          "context": "",
+          "confidence": 0.95,
+          "reason": "Grundstück (plot of land) and Wohnung (apartment) are not functional equivalents."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Hackfleisch",
+          "lemma_b": "Fleischhauer",
+          "lemma": "",
+          "relation_type": "functional_equivalent",
+          "country": "",
+          "meaning": "Fleischbereich / Metzgerprodukt",
+          "context_a": "Beim Metzger um die Ecke kauft die Küche regelmäßig Hackfleisch .",
+          "context_b": "Beim Fleischhauer bedankt man sich ausdrücklich , beim Rauchfangkehrer ebenso ;",
+          "context": "",
+          "confidence": 0.95,
+          "reason": "Hackfleisch (minced meat, product) and Fleischhauer (butcher, person) are completely different concepts."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Januar",
+          "lemma_b": "Jänner",
+          "lemma": "",
+          "relation_type": "lexical_equivalent",
+          "country": "",
+          "meaning": "Erster Monat des Jahres (DE: Januar, AT: Jänner)",
+          "context_a": "Der Rechenschaftsbericht der Stadtverwaltung liegt seit Anfang Januar vor und umfasst mehr als zweihundert Seiten .",
+          "context_b": "Die Zahlen selbst wurden erst Mitte Jänner veröffentlicht .",
+          "context": "",
+          "confidence": 0.9,
+          "reason": "Marked as lexical_equivalent, but Januar (DE) and Jänner (AT) are regional variants."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Sanierung",
+          "lemma_b": "Erneuerung",
+          "lemma": "",
+          "relation_type": "lexical_equivalent",
+          "country": "",
+          "meaning": "Instandsetzung oder Modernisierung",
+          "context_a": "Für die Sanierung der beiden Krankenhäuser sind insgesamt vierzig Millionen Euro vorgesehen .",
+          "context_b": "Auffällig ist der hohe Anteil , der in die Erneuerung der Spitäler fließt .",
+          "context": "",
+          "confidence": 0.7,
+          "reason": "Sanierung und Erneuerung sind semantisch nah, aber keine direkten lexikalischen Äquivalente im Sinne von diatopischen Varianten; Erneuerung ist allgemeiner."
+        }
+      ],
+      "db_path": "/tmp/lingva_eval_discovery_realistic_2b1e4udy/eval_discovery_realistic.db",
+      "elapsed_sec": 14.74
+    }
+  },
+  "live": {
+    "status": "ok",
+    "documents": {
+      "a": {
+        "id": 19,
+        "filename": "IMK-Bericht.pdf",
+        "country": "DE",
+        "external_code": null
+      },
+      "b": {
+        "id": 20,
+        "filename": "1116-2400.pdf",
+        "country": "CH",
+        "external_code": null
+      }
+    },
+    "payload": {
+      "terms_a": 273,
+      "terms_b": 276
+    },
+    "counts": {
+      "discovery_pairs": 21,
+      "grounded_pairs": 19,
+      "verified_pairs": 7,
+      "discovery_regionalisms": 12,
+      "grounded_regionalisms": 12,
+      "verified_regionalisms": 12
+    },
+    "gold": "N/A (живая пара без разметки)",
+    "verified_pairs": [
+      {
+        "lemma_a": "Tatverdächtiger",
+        "lemma_b": "beschuldigt",
+        "relation_type": "lexical_equivalent",
+        "concept": "suspect",
+        "meaning": "Person, die einer Straftat verdächtigt wird",
+        "confidence": 0.9,
+        "comment": "'Tatverdächtiger' (German PKS terminology) and 'beschuldigt' / 'beschuldigte Person' (Swiss PKS terminology) are direct cross-system lexical/functional equivalents in crime statistics.",
+        "context_a": "Im Gegensatz zur Tatverdächtigenzählung , bei de- nen jede Person im Berichtsjahr nur einmal als Tat- verdächtige bzw. Tatverdächtiger erfasst wird ( „ echte “ Tatverdächtigenzählung ) , wird bei Opfern die Häufigkeit des „ Opferwerdens “…",
+        "context_b": "Anzahl Straftaten innerhalb eines Kalenderjahres pro beschuldigte Person | Häusliche Gewalt : Arten der Beziehung zwischen geschädigter und beschuldigter Person 37 3.3"
+      },
+      {
+        "lemma_a": "Opfer",
+        "lemma_b": "geschädigt",
+        "relation_type": "lexical_equivalent",
+        "concept": "victim",
+        "meaning": "Verletzte oder geschädigte Person einer Straftat",
+        "confidence": 0.95,
+        "comment": "'Opfer' and 'geschädigte Person' are direct equivalents used in crime statistics across jurisdictions to denote the injured party.",
+        "context_a": "Opfer ............................................................................................................................. | ................................................................ 61 8 Opfer .............................…",
+        "context_b": "Häusliche Gewalt : Arten der Beziehung zwischen geschädigter und beschuldigter Person 37 3.3 | Beschuldigte Person 79 5.2.5 Geschädigte Person 80 5.2.6"
+      },
+      {
+        "lemma_a": "Verstoß",
+        "lemma_b": "Widerhandlung",
+        "relation_type": "lexical_equivalent",
+        "concept": "infringement",
+        "meaning": "Zuwiderhandlung gegen Gesetze oder Vorschriften",
+        "confidence": 0.95,
+        "comment": "'Verstoß' (DE) and 'Widerhandlung' (CH) are standard regional legal equivalents for breaches of laws (e.g., Betäubungsmittelgesetz).",
+        "context_a": ".................................................................................................. 13 4.2 Straftaten insgesamt ohne ausländerrechtliche Verstöße .................................. | Tatverdächtige bei „ Straftaten insgesamt…",
+        "context_b": "50 3.9 Betäubungsmittelgesetz ( BetmG ) 51 3.9.1 Betäubungsmittelgesetz : Verteilung nach Form der Widerhandlung 51 3.9.2 Betäubungsmittelgesetz : Aufklärung und Vorjahresvergleich | Betäubungsmittelgesetz : Substanzen nach Form der Widerh…"
+      },
+      {
+        "lemma_a": "Staatsangehörigkeit",
+        "lemma_b": "Nationalität",
+        "relation_type": "lexical_equivalent",
+        "concept": "nationality",
+        "meaning": "Zugehörigkeit zu einem Staat",
+        "confidence": 0.95,
+        "comment": "'Staatsangehörigkeit' and 'Nationalität' are synonyms frequently used interchangeably in statistical reports for citizenship.",
+        "context_a": "Nichtdeutsche Tatverdächtige nach Staatsangehörigkeit | Nichtdeutsche Opfer nach Staatsangehörigkeit ...................................................",
+        "context_b": "22 2.4.4 Beschuldigte Personen nach Gesetz , Nationalität und Aufenthaltskategorie | Beschuldigte Personen nach Gesetz , Nationalität und Aufenthaltskategorie"
+      },
+      {
+        "lemma_a": "Aufklärungsquote",
+        "lemma_b": "Aufklärung",
+        "relation_type": "functional_equivalent",
+        "concept": "clearance_rate",
+        "meaning": "Prozentualer Anteil der aufgeklärten Straftaten",
+        "confidence": 0.9,
+        "comment": "'Aufklärungsquote' is the percentage rate, while 'Aufklärung' refers to the cleared cases or clearance section, closely related functionally in statistical contexts.",
+        "context_a": "Dies entspricht einer Aufklärungsquote von 57,9 Prozent ( 2024 : 58,0 Prozent ) . | Trend 2025 2025 2024 Aufklärungsquote 57,9 58,0 Häufigkeitszahl * * )",
+        "context_b": "2.1.2 Straftaten nach Gesetz : Aufklärung und Vorjahresvergleich | Aufklärung und Vorjahresvergleich 9"
+      },
+      {
+        "lemma_a": "Bedrohung",
+        "lemma_b": "Drohung",
+        "relation_type": "lexical_equivalent",
+        "concept": "threat",
+        "meaning": "Inaussichtstellen eines schweren Übels",
+        "confidence": 0.9,
+        "comment": "'Bedrohung' (DE) and 'Drohung' (CH) refer to the exact same criminal offense of threat under respective penal codes.",
+        "context_a": "Von diesen entfielen 50,6 Prozent auf Gewaltkriminalität ( 2024 : 54,3 Pro- zent ) , 47,0 Prozent auf Bedrohung ( 2024 : 43,3 Pro- zent ) und 2,4 Prozent auf sonstige Straftaten , wie bspw. Widerstand gegen und tätlicher Angriff auf Vollst…",
+        "context_b": "173 + 174 ) 3 012 80,6 % 3 065 81,4 % 2 % Total gegen die Freiheit 68 691 44,8 % 75 057 45,1 % 9 % Drohung ( Art . | 221 ) 771 39,8 % 679 46,7 % -12 % Total gegen die öffentliche Gewalt 13 410 96,0 % 14 763 97,0 % 10 % Gewalt und Drohung g…"
+      },
+      {
+        "lemma_a": "Beleidigung",
+        "lemma_b": "Beschimpfung",
+        "relation_type": "lexical_equivalent",
+        "concept": "insult",
+        "meaning": "Angriff auf die Ehre",
+        "confidence": 0.9,
+        "comment": "'Beleidigung' (DE) and 'Beschimpfung' (CH) are the respective legal terms for insult/defamation of honor in the German and Swiss criminal codes.",
+        "context_a": "Beleidigung auf sexueller Grundlage ( +8,4 Prozent , +2.398 Fälle ) | mit Todesfolge 14.454 13.320 1.134 8,5 9.426 5.028 53,3 Beleidigung auf sexueller Grundlage 30.777 28.379 2.398 8,4 24.651 6.126 24,9 Mord , Totschlag und Tötung auf Ver…",
+        "context_b": "129 ) 108 158 46 % Beschimpfung ( Art . | 174 ) 207 133 -36 % Beschimpfung ( Art ."
+      }
+    ],
+    "verified_regionalisms": [
+      {
+        "side": "A",
+        "lemma": "PKS",
+        "country": "DE",
+        "meaning": "Polizeiliche Kriminalstatistik (Deutschland)",
+        "confidence": 1.0,
+        "comment": "PKS is a standard regionalism/acronym for Polizeiliche Kriminalstatistik in Germany (DE).",
+        "context": "Auf der Homepage des Bundeskriminalamtes ( BKA ) ( www.bka.de ) ist über den Pfad „ Aktuelle Informati- onen / Statistiken und Lagebilder “ die Polizeiliche Kriminalstatistik ( PKS ) zu finden . | Die Tabellen der PKS werden auf Basis der…"
+      },
+      {
+        "side": "A",
+        "lemma": "BKA",
+        "country": "DE",
+        "meaning": "Bundeskriminalamt",
+        "confidence": 1.0,
+        "comment": "BKA is the correct acronym for Bundeskriminalamt in Germany (DE).",
+        "context": "Auf der Homepage des Bundeskriminalamtes ( BKA ) ( www.bka.de ) ist über den Pfad „ Aktuelle Informati- onen / Statistiken und Lagebilder “ die Polizeiliche Kriminalstatistik ( PKS ) zu finden . | Welche einzelnen Straftatenschlüssel den S…"
+      },
+      {
+        "side": "A",
+        "lemma": "KCanG",
+        "country": "DE",
+        "meaning": "Konsumcannabisgesetz",
+        "confidence": 1.0,
+        "comment": "KCanG refers to Konsumcannabisgesetz, a German federal law (DE).",
+        "context": "2025 war im Vergleich zu 2024 das erste vollständige Kalenderjahr , in dem Verstöße im Zusammenhang mit Cannabis unter den neuen Bestimmungen des Konsumentencannabisgesetz ( KCanG ) erfasst wurden . | Das Berichtsjahr 2025 war im Vergleich…"
+      },
+      {
+        "side": "A",
+        "lemma": "AufenthG",
+        "country": "DE",
+        "meaning": "Aufenthaltsgesetz",
+        "confidence": 1.0,
+        "comment": "AufenthG refers to Aufenthaltsgesetz, a German federal law (DE).",
+        "context": "AufenthG | § 95 Abs. 1 Nr. 1 , 2 und Abs. 2 Nr. 1b AufenthG"
+      },
+      {
+        "side": "A",
+        "lemma": "SKiD",
+        "country": "DE",
+        "meaning": "Sicherheit und Kriminalität in Deutschland (Viktimisierungssurvey)",
+        "confidence": 1.0,
+        "comment": "SKiD is a known German victimisation survey conducted by the BKA (DE).",
+        "context": "Polizeiliche Kriminalstatistik für das Jahr 2025 7 2020 den Auftakt zu der periodisch angelegten Stu- die „ Sicherheit und Kriminalität in Deutschland ( SKiD ) “ dar , die das BKA in Zusammenarbeit mit den Polizeien der Länder durchführt .…"
+      },
+      {
+        "side": "A",
+        "lemma": "Tatverdächtigenbelastungszahl",
+        "country": "DE",
+        "meaning": "TVBZ (Anzahl Tatverdächtige je 100.000 Einwohner in DE)",
+        "confidence": 1.0,
+        "comment": "Tatverdächtigenbelastungszahl (TVBZ) is a standard statistical metric used in German police crime statistics (DE).",
+        "context": "Tatverdächtige bei „ Straftaten insgesamt ohne ausländerrechtliche Verstöße “ ..................................................................................................................................... 46 6.3 Tatverdächtigenbelas…"
+      },
+      {
+        "side": "B",
+        "lemma": "BetmG",
+        "country": "CH",
+        "meaning": "Bundesgesetz über die Betäubungsmittel und die psychotropen Stoffe (Betäubungsmittelgesetz)",
+        "confidence": 1.0,
+        "comment": "BetmG is the standard abbreviation for the Swiss Betäubungsmittelgesetz (CH).",
+        "context": "Strafgesetzbuch ( StGB ) 10 2.3.2 Betäubungsmittelgesetz ( BetmG ) 16 2.3.3 Ausländer- und Integrationsgesetz ( AIG ) | 50 3.9 Betäubungsmittelgesetz ( BetmG ) 51 3.9.1 Betäubungsmittelgesetz : Verteilung nach Form der Widerhandlung 51 3.9…"
+      },
+      {
+        "side": "B",
+        "lemma": "AIG",
+        "country": "CH",
+        "meaning": "Bundesgesetz über die Ausländerinnen und Ausländer und über die Integration (Ausländer- und Integrationsgesetz)",
+        "confidence": 1.0,
+        "comment": "AIG is the standard abbreviation for the Swiss Ausländer- und Integrationsgesetz (CH).",
+        "context": "Strafgesetzbuch ( StGB ) 10 2.3.2 Betäubungsmittelgesetz ( BetmG ) 16 2.3.3 Ausländer- und Integrationsgesetz ( AIG ) | Sicherstellungen von Substanzen 57 3.10 Ausländer- und Integrationsgesetz ( AIG ) 58 3.10.1 Ausländer- und Integrations…"
+      },
+      {
+        "side": "B",
+        "lemma": "BFS",
+        "country": "CH",
+        "meaning": "Bundesamt für Statistik",
+        "confidence": 1.0,
+        "comment": "BFS is the standard acronym for the Bundesamt für Statistik in Switzerland (CH).",
+        "context": "Fast alle vom BFS publizierten Dokumente werden auf dem Portal | Kriminalität und Strafrecht , BFS Herausgeber Bundesamt für Statistik ( BFS )"
+      },
+      {
+        "side": "B",
+        "lemma": "STATPOP",
+        "country": "CH",
+        "meaning": "Statistik der Bevölkerung und der Haushalte",
+        "confidence": 1.0,
+        "comment": "STATPOP is the official population statistics register of the BFS in Switzerland (CH).",
+        "context": "Bei der Statistik der Bevölkerung und Haushalte STATPOP werden Personen mit Kurzaufenthaltsbewilligung ( Ausweis L ) , vorläufig aufgenommene ausländische Personen ( Ausweis F ) und Asylsuchende ( Ausweis N ) zur ständigen Wohnbevölkerung…"
+      },
+      {
+        "side": "B",
+        "lemma": "Kanton",
+        "country": "CH",
+        "meaning": "Gliedstaat der Schweizerischen Eidgenossenschaft",
+        "confidence": 1.0,
+        "comment": "Kanton is a characteristic political and geographical term for Swiss member states (CH).",
+        "context": "Strafgesetzbuch : Straftaten nach Kanton 68 4.1.6 Straftaten der digitalen Kriminalität nach Modus Operandi 70 4.1.7 Straftaten gegen das Betäubungsmittelgesetz 72 4.1.8 Betäubungsmittelgesetz : | Straftaten nach Kanton 74 4.1.9 Straftaten…"
+      },
+      {
+        "side": "B",
+        "lemma": "Raufhandel",
+        "country": "CH",
+        "meaning": "Schlägerei (Straftatbestand nach Schweizer StGB Art. 133)",
+        "confidence": 1.0,
+        "comment": "Der Begriff 'Raufhandel' ist ein typischer strafrechtlicher Begriff im Schweizerischen Strafgesetzbuch (StGB Art. 133) und damit ein korrekter Regionalismus für die Schweiz (CH).",
+        "context": "126 ) 14 354 88,8 % 14 981 88,8 % 4 % Beteiligung Raufhandel ( Art . | 1Bei Raufhandel und Angriff wird explizit die Beteiligung sanktioniert ."
+      }
+    ],
+    "rejected": [
+      {
+        "type": "pair",
+        "lemma_a": "Fall",
+        "lemma_b": "total",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Gesamtzahl der Fälle bzw. Straftaten",
+        "context_a": "Zusätzlich stehen dort auch eine Vielzahl von Tabel- len zu Fällen , Tatverdächtigen und Opfern sowie Zeitreihen zum Abruf bereit . | Teillegalisierung des Besitzes und Anbaus von Cannabis seit dem 01.04.2024 : Die Fall- und TV-Zahlen bei…",
+        "context_b": "Ein Grossteil der Total 59 034 Straftaten mit einer digitalen Komponente betrifft die « Cyber-Wirtschaftskriminalität » ( Total 55 413 Straftaten , 93,9 % ) , gefolgt von « Cyber- Sexualdelikten » ( Total 2922 Straftaten , 4,9 % ) sowie «…",
+        "context": "",
+        "confidence": 0.95,
+        "reason": "'Fall' (case/crime instance) and 'total' (sum/total count) are not functional equivalents; 'total' is a quantitative aggregator, not a legal category."
+      },
+      {
+        "type": "pair",
+        "lemma_a": "Mord",
+        "lemma_b": "Tötungsdelikt",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Tötung eines Menschen",
+        "context_a": "Mord , Totschlag und Tötung auf Verlangen ( +6,5 Prozent , +150 Fälle ) | mit Todesfolge 14.454 13.320 1.134 8,5 9.426 5.028 53,3 Beleidigung auf sexueller Grundlage 30.777 28.379 2.398 8,4 24.651 6.126 24,9 Mord , Totschlag und Tötung auf…",
+        "context_b": "Polizeiliche Kriminalstatistik ( PKS ) , Jahresbericht 2023 der polizeilich registrierten Straftaten , Neuchâtel 2024 , 85 Seiten , BFS-Nummer : 1116 - 2300 Polizeilich registrierte Tötungsdelikte 2009–2016 , Innerhalb und ausserhalb des h…",
+        "context": "",
+        "confidence": 0.95,
+        "reason": "'Mord' is a specific severe type of homicide (Tötungsdelikt), making them hierarchical terms rather than functional equivalents."
+      },
+      {
+        "type": "pair",
+        "lemma_a": "Totschlag",
+        "lemma_b": "Tötungsdelikt",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Vorsätzliche Tötung minderer Schwere oder allg. Tötung",
+        "context_a": "Mord , Totschlag und Tötung auf Verlangen ( +6,5 Prozent , +150 Fälle ) | mit Todesfolge 14.454 13.320 1.134 8,5 9.426 5.028 53,3 Beleidigung auf sexueller Grundlage 30.777 28.379 2.398 8,4 24.651 6.126 24,9 Mord , Totschlag und Tötung auf…",
+        "context_b": "Polizeiliche Kriminalstatistik ( PKS ) , Jahresbericht 2023 der polizeilich registrierten Straftaten , Neuchâtel 2024 , 85 Seiten , BFS-Nummer : 1116 - 2300 Polizeilich registrierte Tötungsdelikte 2009–2016 , Innerhalb und ausserhalb des h…",
+        "context": "",
+        "confidence": 0.95,
+        "reason": "'Totschlag' is a specific legal category of homicide, whereas 'Tötungsdelikt' is a broader hypernym encompassing murder, manslaughter, etc."
+      },
+      {
+        "type": "pair",
+        "lemma_a": "Raubdelikt",
+        "lemma_b": "Vermögensstraftat",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Straftaten gegen das Vermögen unter Anwendung von Gewalt",
+        "context_a": "Zuwanderer größer minus 5,0 bis kleiner 5,0 1.380 1.316 64 4,9 210000 Raubdelikte größer minus 10,0 bis kleiner gleich minus 5,0 40.119 43.194 -3.075 -7,1 62,4 60,8 aufgeklärte Fälle größer minus 5,0 bis kleiner 5,0 25.020 26.275 -1.255 |…",
+        "context_b": "1.6 Vermögensstraftaten 6 1.7 Digitale Kriminalität ( Cyberkriminalität ) 6 2 Übersicht 7 | 1.6 Vermögensstraftaten 2024 wurden insgesamt 383 275 Straftaten gegen das Ver- mögen erfasst .",
+        "context": "",
+        "confidence": 0.95,
+        "reason": "'Raubdelikt' (robbery with violence) is a specific subset of offenses, whereas 'Vermögensstraftat' is a broad category of property offenses, making them hierarchically unequal."
+      },
+      {
+        "type": "pair",
+        "lemma_a": "Bundeskriminalamt",
+        "lemma_b": "Polizeibehörde",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Zentrale polizeiliche Institution",
+        "context_a": "Auf der Homepage des Bundeskriminalamtes ( BKA ) ( www.bka.de ) ist über den Pfad „ Aktuelle Informati- onen / Statistiken und Lagebilder “ die Polizeiliche Kriminalstatistik ( PKS ) zu finden . | Bundesweite Kernbefunde des Viktimisierung…",
+        "context_b": "Mit dem Jahresbericht der polizeilichen Kriminalstatistik ( PKS ) werden seit 2009 die Ergebnisse einer Statistik vorgelegt , für die alle kantonalen Polizeibehörden sämtliche Straftaten gemäss Strafgesetzbuch ( StGB ) , Betäubungsmittelge…",
+        "context": "",
+        "confidence": 0.95,
+        "reason": "'Bundeskriminalamt' is a specific federal investigative agency (DE), whereas 'Polizeibehörde' in the Swiss context refers to cantonal police authorities; they do not match in mandate or scope."
+      },
+      {
+        "type": "pair",
+        "lemma_a": "Ausland",
+        "lemma_b": "Ausländer",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Bezug zu anderen Staaten",
+        "context_a": "Seit 2020 werden Straftaten , die im Ausland ( oder unbekanntem Tat- ort ) begangen wurden und im Inland ihren Erfolgsort haben , in einem telbar bei der Staatsanwaltschaft angezeigt und aus- schließlich von ihr bearbeitet werden ( z.B. Au…",
+        "context_b": "Strafgesetzbuch ( StGB ) 10 2.3.2 Betäubungsmittelgesetz ( BetmG ) 16 2.3.3 Ausländer- und Integrationsgesetz ( AIG ) | 20 2.4.3 Staatszugehörigkeit nach Gesetz ( CH / Ausländerinnen und Ausländer nach Aufenthaltsstatus )",
+        "context": "",
+        "confidence": 0.95,
+        "reason": "'Ausland' (foreign country) and 'Ausländer' (foreigner/person) have entirely different meanings (location vs. person status)."
+      },
+      {
+        "type": "pair",
+        "lemma_a": "Wohnsitz",
+        "lemma_b": "Wohnbevölkerung",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Ort des ständigen Aufenthalts bzw. gemeldete Bevölkerung",
+        "context_a": "Ins Verhältnis gesetzt wird die Anzahl der Tatverdächtigen ab 8 Jahren mit Wohnsitz in Deutschland und die Gesamtbevölkerung ab 8 Jah- ren . | • TV mit Wohnsitz in der Tatortgemeinde • TV mit Wohnsitz im Landkreis der Tatortgemeinde • TV m…",
+        "context_b": "Ständige Wohnbevölkerung 80 5.2.7 Gemeindestand 80 5.2.8 | Aus der Asylbevölkerung wurden 6147 Personen ( 6,7 % , Anteil 2023 : 6,6 % ) polizeilich registriert , aus der nichtständigen Wohnbevölkerung ( übrige Ausländer / innen ) 17 982 Pe…",
+        "context": "",
+        "confidence": 0.9,
+        "reason": "'Wohnsitz' (place of residence) and 'Wohnbevölkerung' (resident population) denote an individual attribute vs. a demographic aggregate, not functional equivalents."
+      },
+      {
+        "type": "pair",
+        "lemma_a": "Computerbetrug",
+        "lemma_b": "Geldwäscherei",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Wirtschafts- oder Cyberkriminalität",
+        "context_a": "Computerbetrug mittels rechtswidrig | jugendpornografi- scher Inhalte 11.515 9.601 1.914 19,9 1.991 9.524 478,4 Leistungsbetrug 20.149 17.310 2.839 16,4 23.855 -3.706 -15,5 Computerbetrug mittels rechts- widrig erlangter Daten von Zah- lun…",
+        "context_b": "Einige der Widerhandlungen gegen das StGB wurden mehrheitlich « digital » verübt , z.B. Geldwäscherei , bei der 88,1 % der Straftaten ein Cyber-Tatvorgehen aufweisen . | 221 ) 771 39,8 % 679 46,7 % -12 % Total gegen die öffentliche Gewalt…",
+        "context": "",
+        "confidence": 0.95,
+        "reason": "'Computerbetrug' (computer fraud) and 'Geldwäscherei' (money laundering) are entirely distinct criminal offenses."
+      },
+      {
+        "type": "pair",
+        "lemma_a": "Rauschgiftdelikt",
+        "lemma_b": "Betäubungsmittel",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Verstöße gegen das Betäubungsmittelrecht",
+        "context_a": "Auf die Auslandstaten hat das keinen Einfluss , weil Rauschgiftdelikte nicht Bestandteil der PKS-Ausland sind . | Rauschgiftdelikte Trend 2025 Anzahl",
+        "context_b": "6 83,3 % 10 100,0 % 67 % öffentlich auffordern , öffentlich Gelegenheit zu Erwerb oder Konsum von Betäubungsmitteln bekannt geben 7 85,7 % 7 100,0 % 0 % Betäubungsmittel einer Person unter 18 Jahren ohne medizinische Indikation , anbieten…",
+        "context": "",
+        "confidence": 0.4,
+        "reason": "Rauschgiftdelikt (general offense category/colloquial) vs Betäubungsmittel (the substance or specific legal term in CH law, context B refers to 'Betäubungsmittel' offences broadly, but structurally these are different lexical levels/terms)."
+      },
+      {
+        "type": "pair",
+        "lemma_a": "Bevölkerungsgruppe",
+        "lemma_b": "Alterskategorie",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Unterteilung der Bevölkerung nach Merkmalen",
+        "context_a": "Hier hatte sich in den Vorjahren ein statistischer Zusammen- hang insbesondere mit einer steigenden Zahl der Tatverdächtigen ohne deutsche Staatsangehörigkeit gezeigt , der angesichts des deutlichen Anwachsens dieser Bevölkerungsgruppe inn…",
+        "context_b": "Ein Vergleich mit der Wohnbevölkerung ist deshalb nur für beschuldigte Personen aus der Wohnbevölkerung und unter Berücksichtigung von Alterskategorie und Geschlecht zulässig . | Aufgrund dessen kann die Summe von M und W sowie die Summe d…",
+        "context": "",
+        "confidence": 0.3,
+        "reason": "Bevölkerungsgruppe (demographic group) and Alterskategorie (age category) are not functional equivalents; age is only one possible demographic characteristic."
+      },
+      {
+        "type": "pair",
+        "lemma_a": "Täter",
+        "lemma_b": "beschuldigt",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Verdächtige oder überführte Person einer Tat",
+        "context_a": "Liegt der Handlungsort im Ausland ( einschließlich unbekannter Handlungsort im Ausland ) oder kann die- ser nicht auf Deutschland konkretisiert werden und der Erfolg der Handlung ist zumindest teilweise in Deutschland eingetreten oder soll…",
+        "context_b": "Anzahl Straftaten innerhalb eines Kalenderjahres pro beschuldigte Person | Häusliche Gewalt : Arten der Beziehung zwischen geschädigter und beschuldigter Person 37 3.3",
+        "context": "",
+        "confidence": 0.3,
+        "reason": "Täter (offender/perpetrator) and beschuldigt (accused/suspect) denote different stages or statuses in criminal proceedings (convicted/proven offender vs. accused person)."
+      },
+      {
+        "type": "pair",
+        "lemma_a": "Straße",
+        "lemma_b": "Örtlichkeit",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Tatort im öffentlichen Raum",
+        "context_a": "Polizeiliche Kriminalstatistik für das Jahr 2025 20 Tatörtlichkeiten bei Gewaltkriminalität Gewaltkriminalität wurde im aktuellen Berichtsjahr am häufigsten an den Tatörtlichkeiten „ Sonstige öf- fentliche Straße , Weg , Platz “ ( 28,9 Pro…",
+        "context_b": "Gewaltstraftaten nach Örtlichkeit 31 3.1.4 | Verteilung nach Straftaten 38 3.3.2 Straftaten gegen die sexuelle Integrität : Aufklärung und Vorjahresvergleich 38 3.3.3 Straftaten gegen die sexuelle Integrität nach Örtlichkeit",
+        "context": "",
+        "confidence": 0.4,
+        "reason": "Straße (street) is a specific type of location (Örtlichkeit), not a direct functional equivalent for the broader statistical category 'Örtlichkeit'."
+      }
+    ],
+    "elapsed_sec": 19.25
+  }
+}
