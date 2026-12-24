@@ -1,12 +1,16 @@
 """Разовая чистка БД от последствий битого импорта PDF.
 
 Что делает (одна транзакция, PostgreSQL из .env, без psql):
-1. Удаляет незавершённый импорт 1116-2400.pdf — документы без предложений
-   (вместе с зависимыми hits/sentences/lexical_index).
+1. Удаляет незавершённые импорты — документы без предложений (например,
+   битые загрузки 1116-2400.pdf и IMK-Bericht.pdf): они висят в списке
+   документов с нулевым индексом. Вместе с ними чистятся зависимые
+   hits/sentences/lexical_index.
 2. Удаляет строки tokens с управляющими символами и мягким переносом
    [\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u00ad], предварительно сняв
    зависящие записи lexical_index (FK token_id).
 3. Печатает счётчики до/после и проверяет, что remaining_bad_tokens == 0.
+
+Скрипт идемпотентен: повторный запуск на чистой БД ничего не удаляет.
 
 Запуск: ./venv/bin/python scripts/cleanup_bad_tokens.py
 """
@@ -20,7 +24,6 @@ from sqlalchemy import text
 
 from src.db.session import engine  # автозагрузка .env и DATABASE_URL
 
-UNFINISHED_FILENAME = "1116-2400.pdf"
 BAD_CHARS_PATTERN = r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u00ad]"
 
 _COUNTERS_SQL = {
@@ -48,15 +51,21 @@ def main() -> int:
         before = collect_counters(conn)
         print("До очистки:", before)
 
-        # 1. Незавершённый импорт 1116-2400.pdf (документ без предложений).
-        unfinished_ids = [
-            row[0]
+        # 1. Незавершённые импорты — документы без предложений
+        #    (битые загрузки вроде 1116-2400.pdf / IMK-Bericht.pdf).
+        unfinished = [
+            (row[0], row[1])
             for row in conn.execute(text(
-                "SELECT d.id FROM documents d "
-                "WHERE d.filename = :fn "
-                "  AND NOT EXISTS (SELECT 1 FROM sentences s WHERE s.document_id = d.id)"
-            ), {"fn": UNFINISHED_FILENAME})
+                "SELECT d.id, d.filename FROM documents d "
+                "WHERE NOT EXISTS (SELECT 1 FROM sentences s WHERE s.document_id = d.id) "
+                "ORDER BY d.id"
+            ))
         ]
+        unfinished_ids = [doc_id for doc_id, _ in unfinished]
+        if unfinished:
+            print("Незавершённые импорты:", ", ".join(
+                f"{doc_id}: {filename}" for doc_id, filename in unfinished
+            ))
         docs_sentences = hits_deleted = occ_deleted = sentences_deleted = 0
         if unfinished_ids:
             ids = tuple(unfinished_ids)
