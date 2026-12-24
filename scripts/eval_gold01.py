@@ -45,7 +45,7 @@ BENCHMARK = [
     ("Угроза", "drohung", "bedrohung", "semantic"),
     ("Принуждение", "nötigung", "nötigung", "exact"),
     ("Оскорбление", "beschimpfung", "beleidigung", "semantic"),
-    ("Отмывание денег", "geldwäscherei", "", "semantic"),
+    ("Отмывание денег", "geldwäscherei", "", "one_sided"),
     ("Скрытая преступность", "dunkelziffer", "dunkelfeld", "semantic"),
     ("Исход расследования", "ausgangsstatistik", "ausgangsstatistik", "exact"),
     ("Место совершения", "tatortprinzip", "handlungsort", "semantic"),
@@ -115,24 +115,31 @@ def main() -> int:
     print(f"{'понятие':20s} {'kind':10s} {'статус'}")
     recovered = 0
     candidate_only = 0
+    one_sided = 0
     for concept, ch_key, de_key, kind in BENCHMARK:
         ch_k, de_k = _lower(ch_key), _lower(de_key)
         if kind == "exact":
             status = "EXACT" if ch_k == de_k and ch_k in exact else "НЕ найдено"
         elif kind == "function":
             status = "FUNCTION" if (ch_k in func or de_k in func) else "НЕ найдено"
+        elif kind == "one_sided":
+            status = "CH-only (реалия)" if (ch_k and ch_k in pool_ch) else "не виден"
         else:
             visible = bool(ch_k and ch_k in pool_ch) or bool(de_k and de_k in pool_de)
             status = "только кандидат" if visible else "не виден"
         if status in ("EXACT", "FUNCTION"):
             recovered += 1
+        elif kind == "one_sided":
+            one_sided += 1
         elif kind == "semantic":
             candidate_only += 1
         print(f"{concept:20s} {kind:10s} {status}")
 
+    total_pairs = sum(1 for _c, _ch, _de, kind in BENCHMARK if kind != "one_sided")
     print()
-    print(f"Детерминированно восстановлено: {recovered}/{len(BENCHMARK)}")
-    print(f"Семантических строк (нужен LLM): {candidate_only}")
+    print(f"Детерминированно восстановлено пар: {recovered}/{total_pairs}")
+    print(f"Односторонних реалий (CH-only): {one_sided}")
+    print(f"Семантических пар (нужен LLM): {candidate_only}")
 
     if args.llm:
         from src.analysis.compare_llm import run_llm_compare

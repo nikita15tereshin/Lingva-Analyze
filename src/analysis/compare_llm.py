@@ -360,7 +360,8 @@ _VERIFY_BATCH_SIZE = 15
 # Детерминированная температура для нового контура Discovery/Verification.
 _LLM_TEMPERATURE = 0.0
 # Второй батч Discovery: редкие уникальные + служебные термины (T3/T4).
-_RARE_TERMS_PER_SIDE = 300
+# Меньше, чтобы не терять середину списка во внимании модели.
+_RARE_TERMS_PER_SIDE = 120
 
 
 def _call_llm(llm_call, prompt: str) -> str:
@@ -393,19 +394,27 @@ def build_discovery_payload(
     """
     sem = res.get("semantic_candidates") or {}
 
+    def _term(item: dict) -> str:
+        lemma = _clean_term(item.get("lemma") or "")
+        for form in item.get("word_forms") or []:
+            surface = _clean_term(form)
+            if surface and surface.lower() != lemma.lower():
+                return surface  # частотная исходная форма вместо обрубленной леммы
+        return lemma
+
     def _collect(key: str, sample_key: str) -> list[str]:
         terms: list[str] = []
         for item in sem.get(key) or []:
             if isinstance(item, dict):
-                lemma = _clean_term(item.get("lemma") or "")
-                if _is_discovery_term(lemma) and lemma not in terms:
-                    terms.append(lemma)
+                term = _term(item)
+                if _is_discovery_term(term) and term not in terms:
+                    terms.append(term)
         if not terms:
             for item in res.get(sample_key) or []:
                 if isinstance(item, dict):
-                    lemma = _clean_term(item.get("lemma") or "")
-                    if _is_discovery_term(lemma) and lemma not in terms:
-                        terms.append(lemma)
+                    term = _term(item)
+                    if _is_discovery_term(term) and term not in terms:
+                        terms.append(term)
         if max_terms_per_side and max_terms_per_side > 0:
             terms = terms[:max_terms_per_side]
         return terms
@@ -414,14 +423,14 @@ def build_discovery_payload(
         terms: list[str] = []
         for item in sem.get(overflow_key) or []:
             if isinstance(item, dict):
-                lemma = _clean_term(item.get("lemma") or "")
-                if _is_discovery_term(lemma) and lemma not in terms:
-                    terms.append(lemma)
+                term = _term(item)
+                if _is_discovery_term(term) and term not in terms:
+                    terms.append(term)
         for item in res.get("function_words") or []:
             if isinstance(item, dict):
-                lemma = _clean_term(item.get("lemma") or "")
-                if _is_discovery_term(lemma) and lemma not in terms:
-                    terms.append(lemma)
+                term = _term(item)
+                if _is_discovery_term(term) and term not in terms:
+                    terms.append(term)
         if rare_terms_per_side and rare_terms_per_side > 0:
             terms = terms[:rare_terms_per_side]
         return terms

@@ -247,6 +247,17 @@ def _load_doc_pos_map(db: Session, doc_id: int) -> dict[str, list[str]]:
     return pos_map
 
 
+def _load_doc_word_forms(db: Session, doc_id: int) -> set[str]:
+    """Уникальные исходные словоформы документа (для детекта ß<->ss по surface)."""
+    rows = (
+        db.query(LexicalIndex.word_form)
+        .join(Sentence, LexicalIndex.sentence_id == Sentence.id)
+        .filter(Sentence.document_id == doc_id)
+        .all()
+    )
+    return {word_form for (word_form,) in rows if word_form}
+
+
 def select_distinctive_lemmas(
     index_target: dict,
     index_other: dict,
@@ -335,6 +346,7 @@ def _build_distinctive_records(
             "rel_freq_other": round(float(row.get("rel_freq_other", 0.0)), 6),
             "contexts": sentences,
             "context": _truncate_context(context, context_max_chars),
+            "word_forms": list(entry.get("word_forms") or []),
         })
     return records
 
@@ -546,10 +558,15 @@ def _build_semantic_candidates(
     lookup = dict_lookup or {}
     _notify(progress, "semantic_prepare", 0, 1)
 
-    orthographic = (
-        _detect_orthographic_pairs(set(index_a), set(index_b))
-        if include_orthographic else []
-    )
+    if include_orthographic:
+        # Детект ß<->ss по исходным словоформам, а не по леммам: spaCy может
+        # нормализовать/обрезать лемму и потерять реальное различие написания
+        # (maßgeblich/massgeblich, Größe/Grösse, heißt/heisst).
+        word_forms_a = _load_doc_word_forms(db, doc_a_id)
+        word_forms_b = _load_doc_word_forms(db, doc_b_id)
+        orthographic = _detect_orthographic_pairs(word_forms_a, word_forms_b)
+    else:
+        orthographic = []
     ortho_lemmas_a = {item["word_a"].lower() for item in orthographic}
     ortho_lemmas_b = {item["word_b"].lower() for item in orthographic}
 
@@ -581,16 +598,28 @@ def _build_semantic_candidates(
     # не отбрасываются, а попадают в отдельную выдачу (без дорогих контекстов).
     selected_lemmas_a = {row["lemma"].lower() for row in selected_a}
     selected_lemmas_b = {row["lemma"].lower() for row in selected_b}
-    overflow_a = [
-        row for row in all_a
-        if row["lemma"].lower() not in selected_lemmas_a
-        and row["lemma"].lower() not in ortho_lemmas_a
-    ][:_DISTINCTIVE_OVERFLOW_LIMIT]
-    overflow_b = [
-        row for row in all_b
-        if row["lemma"].lower() not in selected_lemmas_b
-        and row["lemma"].lower() not in ortho_lemmas_b
-    ][:_DISTINCTIVE_OVERFLOW_LIMIT]
+    def _overflow_key(row: dict):
+        # Ранжирование редких кандидатов: длинные композиты и частые термины вперёд,
+        # чтобы Discovery получал самые информативные существительные/композиты.
+        return (-len(row.get("lemma") or ""), -row.get("freq", 0),
+                (row.get("lemma") or "").lower())
+
+    overflow_a = sorted(
+        (
+            row for row in all_a
+            if row["lemma"].lower() not in selected_lemmas_a
+            and row["lemma"].lower() not in ortho_lemmas_a
+        ),
+        key=_overflow_key,
+    )[:_DISTINCTIVE_OVERFLOW_LIMIT]
+    overflow_b = sorted(
+        (
+            row for row in all_b
+            if row["lemma"].lower() not in selected_lemmas_b
+            and row["lemma"].lower() not in ortho_lemmas_b
+        ),
+        key=_overflow_key,
+    )[:_DISTINCTIVE_OVERFLOW_LIMIT]
 
     distinctive_a = _build_distinctive_records(
         db, doc_a_id, selected_a, pos_map_a, context_max_chars,

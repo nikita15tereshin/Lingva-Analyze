@@ -228,6 +228,39 @@ def test_build_discovery_payload_includes_overflow_and_function_words():
     ]
 
 
+def test_build_discovery_payload_prefers_surface_form():
+    """Обрубленная лемма заменяется частотной исходной формой в payload."""
+    res = {
+        "doc_a": {"country": "DE"},
+        "doc_b": {"country": "CH"},
+        "semantic_candidates": {
+            "distinctive_a": [
+                {"lemma": "Kraftwag", "word_forms": ["Kraftwagen", "Kraftwagens"]},
+            ],
+            "distinctive_b": [{"lemma": "Fahrzeugdiebstahl"}],
+        },
+    }
+    payload = compare_llm.build_discovery_payload(res, max_terms_per_side=10)
+    assert "Kraftwagen" in payload["terms_a"]
+    assert "Kraftwag" not in payload["terms_a"]
+
+
+def test_orthographic_detection_uses_surface_forms(db):
+    """ß<->ss детектится по исходным словоформам, даже если леммы совпали."""
+    doc_a = create_document(db, filename="de.pdf", country="DE")
+    doc_b = create_document(db, filename="ch.pdf", country="CH")
+    save_nlp_data_to_db(db, doc_a.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "maßgeblich", "lemma": "maßgeblich", "pos": "ADJ"},
+    ]}]})
+    save_nlp_data_to_db(db, doc_b.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "massgeblich", "lemma": "maßgeblich", "pos": "ADJ"},
+    ]}]})
+    res = compare_documents(db, doc_a.id, doc_b.id)
+    ortho = {(p["word_a"], p["word_b"])
+             for p in res["semantic_candidates"]["orthographic"]}
+    assert ("maßgeblich", "massgeblich") in ortho
+
+
 # --- 5. Grounding: отсев выдуманных LLM-лемм ------------------------------
 
 def test_ground_discovered_items_drops_hallucinations_and_maps_case():
