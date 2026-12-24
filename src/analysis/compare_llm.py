@@ -479,21 +479,28 @@ def _discovery_prompt(payload: dict) -> str:
         "Ниже два очищенных списка дистинктивных терминов: terms_a (только A) и terms_b (только B).",
         "",
         "Задача A (pairs): найди эквиваленты между A и B. ВАЖНО: нужна ПОЛНОТА (recall) — "
-        "не ограничивайся 4-5 примерами, вытащи ВСЕ правдоподобные лексические, юридические "
-        "и ведомственные эквиваленты между списком A и списком B. Правила:",
+        "не ограничивайся 4-5 примерами, вытащи ВСЕ правдоподобные региональные (DE/AT/CH) "
+        "и страновые правовые/институциональные эквиваленты между списком A и списком B. "
+        "Правила:",
         "- lemma_a строго из terms_a, lemma_b строго из terms_b (точное написание из списка);",
-        "- разрешены и приветствуются аббревиатуры и разные части речи "
-        "(например, существительное и прилагательное: Tatverdächtiger ~ beschuldigt);",
+        "- разрешены и приветствуются аббревиатуры и разные части речи (NOUN <-> ADJ/PART), "
+        "если термин обозначает одну процессуальную/юридическую роль;",
         f"- relation_type строго из {list(_DISCOVERY_RELATION_TYPES)}: "
-        "lexical_equivalent — прямые синонимы/переводные эквиваленты; "
-        "functional_equivalent — близкие по функции/роли понятия или ведомства;",
+        "lexical_equivalent — региональные варианты одного слова "
+        "(например, Velo <-> Fahrrad, Nachtessen <-> Abendessen); "
+        "functional_equivalent — страновые законы/ведомства одной сферы;",
+        "- ОТКЛОНЯЙ общенемецкие стилистические синонимы, одинаково употребимые во всех "
+        "странах DACH (например, Sofa <-> Couch): нужны строго региональные варианты "
+        "DE/AT/CH и страновые правовые/институциональные аналоги одной сферы;",
+        "- не дублируй одну и ту же пару в разных словоформах/регистре: выбирай одну "
+        "базовую пару (lemma_a, lemma_b);",
         "- поля: lemma_a, lemma_b, relation_type, concept, meaning, confidence (0..1), comment.",
         "",
         "ВАЖНО про страновые законы и институты: прежде чем отправлять их в regionalisms, "
-        "проверь, нет ли аналогичного закона/института на второй стороне (например, "
-        "закон об иностранцах DE AufenthG <-> CH AIG, наркозакон DE BtMG/KCanG <-> "
-        "CH BetmG). Если аналог есть — свяжи их как пару с relation_type "
-        "'functional_equivalent' в pairs, а НЕ дублируй в regionalisms.",
+        "проверь, нет ли аналогичного закона/института того же профиля на второй стороне. "
+        "Если аналог есть — свяжи их как пару с relation_type 'functional_equivalent' в "
+        "pairs, а НЕ дублируй в regionalisms. Не привязывай объект/вещество к закону "
+        "(Abfall != Umweltgesetz).",
         "",
         "Задача B (regionalisms): найди ВСЕ характерные региональные/страновые слова и "
         "аббревиатуры документа A и B, у которых НЕТ аналога во втором документе "
@@ -695,21 +702,33 @@ def _verification_prompt(batch: list[dict]) -> str:
         "или корректную региональную принадлежность, сомнительные и ложные помечай verified=false.",
         "Для relation_type=functional_equivalent ведомства/институты должны совпадать "
         "по основному профилю и мандату, а не только по роли «издатель данного отчёта» "
-        "(например, полицейское ведомство BKA ≠ статистическое ведомство BFS).",
+        "(например, Schulministerium ≠ Wetterdienst — ведомства разного профиля).",
         "Для regionalisms проверяй, что country соответствует документу стороны и что "
         "термин действительно характерен для этой страны/региона. Не подтверждай как "
-        "regionalism чисто локальные аббревиатуры конкретных исследований/проектов "
-        "(например, SKiD), если это не страновой/региональный термин или институт.",
-        "Региональные варианты одного и того же понятия (DE/AT/CH: Januar <-> Jänner, "
-        "Bundeswehr <-> Bundesheer, Aprikose <-> Marille) — это ВАЛИДНЫЕ "
-        "lexical_equivalent; НЕ отклоняй их формулировкой «regional variants, not "
-        "lexical_equivalent».",
-        "НЕ отклоняй пару только из-за нижнего регистра леммы (например, eiskasten vs "
-        "Eiskasten), если контекст подтверждает существительное и эквивалентность.",
+        "regionalism имена собственные, политические партии, названия СМИ/журналов, "
+        "географические названия земель/кантонов/городов и названия локальных "
+        "исследований/проектов; подтверждай только реальную региональную лексику и "
+        "страновые правовые/государственные термины или ведомства.",
+        "Региональные варианты одного и того же понятия (DE/AT/CH: Velo <-> Fahrrad, "
+        "Nachtessen <-> Abendessen) — это ВАЛИДНЫЕ lexical_equivalent; НЕ отклоняй их "
+        "формулировкой «regional variants, not lexical_equivalent».",
+        "НЕ отклоняй пару только из-за нижнего регистра леммы (например, regenschirm vs "
+        "Regenschirm), если контекст подтверждает существительное и эквивалентность.",
         "ЗАПРЕЩЕНО подтверждать пары «гипероним <-> гипоним» / «частное <-> широкая "
-        "категория» (например, Auto <-> Fahrzeug, Polizei <-> Behörde, Mord <-> "
-        "Tötungsdelikt) как functional_equivalent или lexical_equivalent — всегда "
-        "verified=false.",
+        "категория» (например, Apfel <-> Obst) как functional_equivalent или "
+        "lexical_equivalent — всегда verified=false.",
+        "ЗАПРЕЩЕНО подтверждать пары «объект/вещество <-> закон/ведомство» (например, "
+        "Abfall <-> Umweltgesetz) как functional_equivalent или lexical_equivalent — "
+        "всегда verified=false.",
+        "ОТКЛОНЯЙ общенемецкие стилистические синонимы, одинаково употребимые во всех "
+        "странах DACH (например, Sofa <-> Couch): нужны строго региональные варианты "
+        "DE/AT/CH и страновые правовые/институциональные аналоги одной сферы.",
+        "Для законов/ведомств одной правовой сферы в разных странах допускай "
+        "functional_equivalent: если Discovery пометил пару как lexical_equivalent, "
+        "подтверди её и в comment укажи, что relation_type следует скорректировать на "
+        "functional_equivalent (не сноси пару целиком). Разная часть речи "
+        "(NOUN <-> ADJ/PART) допустима, если по контекстам это одна и та же "
+        "процессуальная/юридическая роль.",
         "Верни ТОЛЬКО JSON-объект без пояснений:",
         '{"items": [{"id": int, "verified": bool, "confidence": float, "comment": str}]}',
         "items: " + json.dumps(batch, ensure_ascii=False),
@@ -791,6 +810,42 @@ def verify_grounded_items(
     return {"pairs": verified_pairs, "regionalisms": verified_regional}
 
 
+def _dedupe_regionalisms_against_pairs(
+    pairs: list[dict], regionalisms: list[dict],
+) -> list[dict]:
+    """Убрать из regionalisms леммы, уже вошедшие в подтверждённые pairs.
+
+    Case-insensitive по соответствующей стороне: lemma_a пары исключает
+    regionalism стороны A с той же леммой; lemma_b — стороны B. Так один и тот
+    же термин (например, AIG/BetmG) не дублируется в двух вкладках сразу.
+    """
+    pair_lemmas_a: set[str] = set()
+    pair_lemmas_b: set[str] = set()
+    for item in pairs or []:
+        if not isinstance(item, dict):
+            continue
+        la = _clean_term(item.get("lemma_a") or "").lower()
+        lb = _clean_term(item.get("lemma_b") or "").lower()
+        if la:
+            pair_lemmas_a.add(la)
+        if lb:
+            pair_lemmas_b.add(lb)
+    deduped: list[dict] = []
+    for item in regionalisms or []:
+        if not isinstance(item, dict):
+            continue
+        side = str(item.get("side") or "").strip().upper()
+        lemma = _clean_term(
+            item.get("lemma") or item.get("lemma_a") or item.get("lemma_b") or ""
+        ).lower()
+        if side == "A" and lemma in pair_lemmas_a:
+            continue
+        if side == "B" and lemma in pair_lemmas_b:
+            continue
+        deduped.append(item)
+    return deduped
+
+
 def run_llm_compare(
     res: dict,
     db: Session | None = None,
@@ -828,9 +883,14 @@ def run_llm_compare(
     verified = verify_grounded_items(
         grounded, llm_call=llm_call, batch_size=batch_size,
     )
+    # Дедупликация: лемма, уже вошедшая в подтверждённую пару, не дублируется
+    # в regionalisms (case-insensitive по соответствующей стороне A/B).
+    regionalisms = _dedupe_regionalisms_against_pairs(
+        verified["pairs"], verified["regionalisms"],
+    )
     return {
         "pairs": verified["pairs"],
-        "regionalisms": verified["regionalisms"],
+        "regionalisms": regionalisms,
         "grounded": grounded,
         "discovery": discovered,
         "payload": payload,

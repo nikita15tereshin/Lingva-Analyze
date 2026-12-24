@@ -1,0 +1,76 @@
+{
+  "generated_at": "2026-12-24T15:56:06",
+  "llm_mode": "real",
+  "max_terms_per_side": null,
+  "batch_size": 15,
+  "datasets": {},
+  "live": {
+    "status": "ok",
+    "documents": {
+      "a": {
+        "id": 8,
+        "filename": "BMI26012-vsb2025.pdf",
+        "country": "DE",
+        "external_code": null
+      },
+      "b": {
+        "id": 9,
+        "filename": "AT-BP-W-004.pdf",
+        "country": "AT",
+        "external_code": null
+      }
+    },
+    "payload": {
+      "terms_a": 280,
+      "terms_b": 279
+    },
+    "counts": {
+      "discovery_pairs": 1,
+      "grounded_pairs": 1,
+      "verified_pairs": 0,
+      "discovery_regionalisms": 3,
+      "grounded_regionalisms": 2,
+      "verified_regionalisms": 2
+    },
+    "gold": "N/A (живая пара без разметки)",
+    "orthographic": [],
+    "verified_pairs": [],
+    "verified_regionalisms": [
+      {
+        "side": "A",
+        "lemma": "BfV",
+        "country": "DE",
+        "meaning": "Bundesamt für Verfassungsschutz (Федеральное ведомство по защите конституции Германии)",
+        "confidence": 1.0,
+        "comment": "Корректный региональный (страновой) государственный термин для Германии (DE).",
+        "context": "Dem Bundes­ amt für Verfassungsschutz ( BfV ) kommt bei der Früherkennung eine heraus­ gehobene Bedeutung zu . | Im Berichtsjahr 2025 waren 4.649 Be­ dienstete im BfV tätig ."
+      },
+      {
+        "side": "B",
+        "lemma": "BAK",
+        "country": "AT",
+        "meaning": "Bundesamt für Korruptionsprävention und Korruptionsbekämpfung (Австрийское ведомство по предотвращению и борьбе с коррупцией)",
+        "confidence": 1.0,
+        "comment": "Корректный региональный (страновой) государственный термин для Австрии (AT).",
+        "context": "Jahresbericht 2025 Bundesamt zur Korruptionsprävention und Korruptionsbekämpfung ( BAK ) 1 | Jahresbericht 2025 Bundesamt zur Korruptionsprävention und Korruptionsbekämpfung ( BAK )"
+      }
+    ],
+    "rejected": [
+      {
+        "type": "pair",
+        "lemma_a": "Österreich",
+        "lemma_b": "Deutschland",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Страны-участницы DACH-региона",
+        "context_a": "Auch die deutschsprachigen Informations­ portale „ barrikade.info “ ( Schweiz ) und „ emrawi.org “ ( Österreich ) sind für Linksextremisten bedeutsam . | Links zu Beiträgen dieser und weiterer von Linksextremisten genutzten Plattfor­ men a…",
+        "context_b": "Schielleiten in der Steiermark für 70 Einsatztrainerinnen und -trainer von Justizwachen aus Österreich , Deutschland und den Niederlanden hielt auch das BAK einen Vortrag . | Vortrag für Einsatz­ trainerinnen und -trainer aus Österreich ,…",
+        "context": "",
+        "confidence": 1.0,
+        "reason": "Географические названия стран не могут быть функциональными эквивалентами друг друга."
+      }
+    ],
+    "elapsed_sec": 8.27
+  }
+}

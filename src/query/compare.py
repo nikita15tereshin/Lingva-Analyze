@@ -542,10 +542,13 @@ def _build_semantic_candidates(
     progress: ProgressCallback | None = None,
     max_unique_per_side: int = _DISTINCTIVE_LIMIT_PER_SIDE,
     context_max_chars: int | None = _CONTEXT_MAX_CHARS,
+    include_orthographic: bool = True,
 ) -> dict:
     """Кандидаты для LLM-контура БЕЗ зависимости от bge-m3.
 
-    1) детерминированные орфографические пары ß<->ss (в LLM не идут);
+    1) детерминированные орфографические пары ß<->ss (в LLM не идут) — только
+       если include_orthographic (есть CH либо страна хотя бы одного документа
+       не указана; для DE<->AT пары пусты, чтобы не ловить дореформенный шум);
     2) дистинктивные термины A и B (топ-N по частотной асимметрии) — вход
        шага Discovery (см. src/analysis/compare_llm.py);
     3) опциональный словарный слой БД (слово -> значение) в llm_pool,
@@ -554,7 +557,10 @@ def _build_semantic_candidates(
     lookup = dict_lookup or {}
     _notify(progress, "semantic_prepare", 0, 1)
 
-    orthographic = _detect_orthographic_pairs(set(index_a), set(index_b))
+    orthographic = (
+        _detect_orthographic_pairs(set(index_a), set(index_b))
+        if include_orthographic else []
+    )
     ortho_lemmas_a = {item["word_a"].lower() for item in orthographic}
     ortho_lemmas_b = {item["word_b"].lower() for item in orthographic}
 
@@ -780,9 +786,17 @@ def compare_documents(
     _notify(progress, "regional", 2, 2)
 
     _notify(progress, "semantic", 0, 1)
+    # Орфографические пары ß<->ss ищем только при участии CH либо если хотя бы
+    # одна страна не указана: DE<->AT обе используют ß, иначе это ловит
+    # дореформенные формы вроде Beschluß/Einfluß.
+    country_a = (doc_a.country or "").strip().upper() or None
+    country_b = (doc_b.country or "").strip().upper() or None
+    include_orthographic = (
+        "CH" in {country_a, country_b} or country_a is None or country_b is None
+    )
     semantic_candidates = _build_semantic_candidates(
         db, doc_a_id, doc_b_id, index_a, index_b, diff, dict_lookup,
-        progress=progress,
+        progress=progress, include_orthographic=include_orthographic,
     )
     _notify(progress, "semantic", 1, 1)
 

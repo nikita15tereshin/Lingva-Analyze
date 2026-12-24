@@ -1,0 +1,926 @@
+{
+  "generated_at": "2026-12-24T15:55:54",
+  "llm_mode": "real",
+  "max_terms_per_side": null,
+  "batch_size": 15,
+  "datasets": {
+    "synthetic": {
+      "dataset": "synthetic",
+      "documents": {
+        "a": {
+          "id": 1,
+          "filename": "DE_synthetic.txt",
+          "country": "DE",
+          "external_code": null
+        },
+        "b": {
+          "id": 2,
+          "filename": "AT_synthetic.txt",
+          "country": "AT",
+          "external_code": null
+        }
+      },
+      "gold": {
+        "positives": 29,
+        "hard_negatives": 10
+      },
+      "payload": {
+        "terms_a": 46,
+        "terms_b": 46
+      },
+      "distinctive_recall": {
+        "matched": 27,
+        "total": 29,
+        "recall": 0.931
+      },
+      "discovery_recall": {
+        "matched": 26,
+        "total": 29,
+        "recall": 0.8966
+      },
+      "grounded_recall": {
+        "matched": 26,
+        "total": 29,
+        "recall": 0.8966
+      },
+      "verification": {
+        "predicted_positives": 25,
+        "tp": 25,
+        "fp": 0,
+        "fn": 4,
+        "precision": 1.0,
+        "recall": 0.8621,
+        "f1": 0.9259,
+        "matched_gold_pairs": [
+          "abitur & matura",
+          "aprikose & marille",
+          "blumenkohl & karfiol",
+          "brötchen & semmel",
+          "bundesheer & bundeswehr",
+          "bundestag & nationalrat",
+          "bundesverfassung & grundgesetz",
+          "eiskasten & kühlschrank",
+          "erdapfel & kartoffel",
+          "fleischhauer & metzger",
+          "gehsteig & gehweg",
+          "häferl & tasse",
+          "januar & jänner",
+          "johannisbeere & ribisel",
+          "kassa & kasse",
+          "kissen & polster",
+          "krankenhaus & spital",
+          "nachlass & verlassenschaft",
+          "obers & sahne",
+          "polizeiinspektion & polizeirevier",
+          "quark & topfen",
+          "rauchfangkehrer & schornsteinfeger",
+          "sackerl & tüte",
+          "stiegenhaus & treppenhaus",
+          "tabakgeschäft & trafik"
+        ]
+      },
+      "fn_stages": {
+        "not_in_distinctive": [
+          "Tomate / Paradeiser",
+          "Pfannkuchen / Palatschinken"
+        ],
+        "missed_by_discovery": [
+          "Stuhl / Sessel"
+        ],
+        "dropped_by_grounding": [],
+        "rejected_by_verification": [
+          "Milchkaffee / Melange"
+        ]
+      },
+      "fn_stage_counts": {
+        "not_in_distinctive": 2,
+        "missed_by_discovery": 1,
+        "dropped_by_grounding": 0,
+        "rejected_by_verification": 1
+      },
+      "hard_negatives_passed": {
+        "total": 10,
+        "in_discovery": 1,
+        "in_grounded": 1,
+        "in_verified": 0,
+        "in_discovery_pairs": [
+          "Auto / Fahrzeug"
+        ],
+        "in_grounded_pairs": [
+          "Auto / Fahrzeug"
+        ],
+        "verified_pairs": []
+      },
+      "counts": {
+        "discovery_pairs": 30,
+        "grounded_pairs": 30,
+        "verified_pairs": 25,
+        "discovery_regionalisms": 1,
+        "grounded_regionalisms": 1,
+        "verified_regionalisms": 0
+      },
+      "verified_pairs": [
+        {
+          "lemma_a": "Abitur",
+          "lemma_b": "Matura",
+          "relation_type": "lexical_equivalent",
+          "concept": "Schulabschluss",
+          "meaning": "Reifezeugnis für das Hochschulstudium",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE/AT vs CH/AT).",
+          "context_a": "Nach zwölf Schuljahren legt sie ihr Abitur erfolgreich ab .",
+          "context_b": "Nach zwölf Schuljahren legt sie ihre Matura erfolgreich ab ."
+        },
+        {
+          "lemma_a": "Aprikose",
+          "lemma_b": "Marille",
+          "relation_type": "lexical_equivalent",
+          "concept": "Frucht",
+          "meaning": "Steinobstfrucht",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE vs AT).",
+          "context_a": "Auf dem Markt kaufte sie eine reife Aprikose für den Kuchen .",
+          "context_b": "Auf dem Markt kaufte sie eine reife Marille für den Kuchen ."
+        },
+        {
+          "lemma_a": "Blumenkohl",
+          "lemma_b": "Karfiol",
+          "relation_type": "lexical_equivalent",
+          "concept": "Gemüse",
+          "meaning": "Kohlart",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE vs AT).",
+          "context_a": "Der Koch kauft auf dem Markt einen Blumenkohl .",
+          "context_b": "Der Koch kauft auf dem Markt einen Karfiol ."
+        },
+        {
+          "lemma_a": "Brötchen",
+          "lemma_b": "Semmel",
+          "relation_type": "lexical_equivalent",
+          "concept": "Backware",
+          "meaning": "Kleines Weißbrot",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE vs AT/CH).",
+          "context_a": "Zum Frühstück gab es ein warmes Brötchen mit Butter und Honig .",
+          "context_b": "Zum Frühstück gab es eine warme Semmel mit Butter und Honig ."
+        },
+        {
+          "lemma_a": "Bundestag",
+          "lemma_b": "Nationalrat",
+          "relation_type": "functional_equivalent",
+          "concept": "Parlament",
+          "meaning": "Gesetzgebendes Organ auf Bundesebene",
+          "confidence": 0.95,
+          "comment": "Valid functional equivalents of national parliaments.",
+          "context_a": "Am Donnerstag debattierte der Bundestag über den neuen Gesetzentwurf .",
+          "context_b": "Am Donnerstag debattierte der Nationalrat über den neuen Gesetzentwurf ."
+        },
+        {
+          "lemma_a": "Bundeswehr",
+          "lemma_b": "Bundesheer",
+          "relation_type": "functional_equivalent",
+          "concept": "Streitkräfte",
+          "meaning": "Militärische Streitkräfte des Bundes",
+          "confidence": 0.95,
+          "comment": "Valid functional equivalents of armed forces.",
+          "context_a": "Bei schwerem Hochwasser leistet die Bundeswehr schnelle Katastrophenhilfe .",
+          "context_b": "Bei schwerem Hochwasser leistet das Bundesheer schnelle Katastrophenhilfe ."
+        },
+        {
+          "lemma_a": "Gehweg",
+          "lemma_b": "Gehsteig",
+          "relation_type": "lexical_equivalent",
+          "concept": "Verkehr",
+          "meaning": "Fußgängerweg neben der Fahrbahn",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE/CH vs AT).",
+          "context_a": "Bei starkem Schneefall müssen Anwohner den Gehweg früh räumen .",
+          "context_b": "Bei starkem Schneefall müssen Anwohner den Gehsteig früh räumen ."
+        },
+        {
+          "lemma_a": "Grundgesetz",
+          "lemma_b": "Bundesverfassung",
+          "relation_type": "functional_equivalent",
+          "concept": "Verfassung",
+          "meaning": "Höchstes Gesetz des Staates",
+          "confidence": 0.95,
+          "comment": "Valid functional equivalents of basic constitutional documents.",
+          "context_a": "Die Meinungsfreiheit ist ausdrücklich im Grundgesetz verankert .",
+          "context_b": "Die Meinungsfreiheit ist ausdrücklich in der Bundesverfassung verankert ."
+        },
+        {
+          "lemma_a": "Januar",
+          "lemma_b": "Jänner",
+          "relation_type": "lexical_equivalent",
+          "concept": "Monat",
+          "meaning": "Erster Monat des Jahres",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE vs AT).",
+          "context_a": "Im Januar beginnt das neue Haushaltsjahr des Ministeriums .",
+          "context_b": "Im Jänner beginnt das neue Haushaltsjahr des Ministeriums ."
+        },
+        {
+          "lemma_a": "Johannisbeere",
+          "lemma_b": "Ribisel",
+          "relation_type": "lexical_equivalent",
+          "concept": "Beere",
+          "meaning": "Strauchfrucht",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE vs AT).",
+          "context_a": "Im Garten wächst eine Johannisbeere neben dem Zaun .",
+          "context_b": "Im Garten wächst eine Ribisel neben dem Zaun ."
+        },
+        {
+          "lemma_a": "Kartoffel",
+          "lemma_b": "Erdapfel",
+          "relation_type": "lexical_equivalent",
+          "concept": "Knolle",
+          "meaning": "Erdapfel / Kartoffel",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE vs AT).",
+          "context_a": "Der Landwirt liefert wöchentlich eine frische Kartoffel an die Kantine .",
+          "context_b": "Der Landwirt liefert wöchentlich einen frischen Erdapfel an die Kantine ."
+        },
+        {
+          "lemma_a": "Kasse",
+          "lemma_b": "Kassa",
+          "relation_type": "lexical_equivalent",
+          "concept": "Zahlstelle",
+          "meaning": "Kasse / Schalter",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE/CH vs AT).",
+          "context_a": "An der Kasse warteten die Kunden in einer langen Schlange .",
+          "context_b": "An der Kassa warteten die Kunden in einer langen Schlange ."
+        },
+        {
+          "lemma_a": "Kissen",
+          "lemma_b": "Polster",
+          "relation_type": "lexical_equivalent",
+          "concept": "Wohnen",
+          "meaning": "Kopfkissen",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE vs AT/CH).",
+          "context_a": "Das Hotel tauscht regelmäßig alle Kissen in den Gästezimmern aus .",
+          "context_b": "Das Hotel tauscht regelmäßig alle Polster in den Gästezimmern aus ."
+        },
+        {
+          "lemma_a": "Krankenhaus",
+          "lemma_b": "Spital",
+          "relation_type": "lexical_equivalent",
+          "concept": "Gesundheitswesen",
+          "meaning": "Klinik / Anstalt zur Heilung",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE vs AT/CH).",
+          "context_a": "Nach dem Unfall wurde der Verletzte in ein Krankenhaus gebracht .",
+          "context_b": "Nach dem Unfall wurde der Verletzte in ein Spital gebracht ."
+        },
+        {
+          "lemma_a": "Kühlschrank",
+          "lemma_b": "eiskasten",
+          "relation_type": "lexical_equivalent",
+          "concept": "Haushaltsgerät",
+          "meaning": "Kühlgerät",
+          "confidence": 0.99,
+          "comment": "Valid regional lexical equivalents (DE/AT).",
+          "context_a": "Die Medikamente müssen dauerhaft im Kühlschrank gelagert werden .",
+          "context_b": "Die Medikamente müssen dauerhaft im Eiskasten gelagert werden ."
+        },
+        {
+          "lemma_a": "Metzger",
+          "lemma_b": "Fleischhauer",
+          "relation_type": "lexical_equivalent",
+          "concept": "Beruf",
+          "meaning": "Fleischer / Fleischhauer",
+          "confidence": 0.99,
+          "comment": "Valid regional lexical equivalents (DE/AT).",
+          "context_a": "Die Familie bestellt den Sonntagsbraten beim örtlichen Metzger .",
+          "context_b": "Die Familie bestellt den Sonntagsbraten beim örtlichen Fleischhauer ."
+        },
+        {
+          "lemma_a": "Nachlass",
+          "lemma_b": "Verlassenschaft",
+          "relation_type": "functional_equivalent",
+          "concept": "Erbrecht",
+          "meaning": "Vermögen eines Verstorbenen",
+          "confidence": 0.99,
+          "comment": "Valid legal functional/lexical equivalents (DE/AT inheritance terms).",
+          "context_a": "Das Gericht eröffnete den Nachlass des Verstorbenen .",
+          "context_b": "Das Gericht eröffnete die Verlassenschaft des Verstorbenen ."
+        },
+        {
+          "lemma_a": "Polizeirevier",
+          "lemma_b": "Polizeiinspektion",
+          "relation_type": "functional_equivalent",
+          "concept": "Behörde",
+          "meaning": "Dienststelle der Polizei",
+          "confidence": 0.99,
+          "comment": "Valid institutional functional equivalents across DE and AT police structures.",
+          "context_a": "Die Zeugin erstattete ihre Anzeige direkt beim nächsten Polizeirevier .",
+          "context_b": "Die Zeugin erstattete ihre Anzeige direkt bei der nächsten Polizeiinspektion ."
+        },
+        {
+          "lemma_a": "Quark",
+          "lemma_b": "Topfen",
+          "relation_type": "lexical_equivalent",
+          "concept": "Milchprodukt",
+          "meaning": "Frischkäse",
+          "confidence": 0.99,
+          "comment": "Valid regional lexical equivalents (DE/AT).",
+          "context_a": "Das traditionelle Rezept verlangt frischen Quark und Rosinen .",
+          "context_b": "Das traditionelle Rezept verlangt frischen Topfen und Rosinen ."
+        },
+        {
+          "lemma_a": "Sahne",
+          "lemma_b": "Obers",
+          "relation_type": "lexical_equivalent",
+          "concept": "Milchprodukt",
+          "meaning": "Rahm",
+          "confidence": 0.99,
+          "comment": "Valid regional lexical equivalents (DE/AT).",
+          "context_a": "Die Sahne wird für die Torte steif geschlagen .",
+          "context_b": "Das Obers wird für die Torte steif geschlagen ."
+        },
+        {
+          "lemma_a": "Schornsteinfeger",
+          "lemma_b": "Rauchfangkehrer",
+          "relation_type": "lexical_equivalent",
+          "concept": "Beruf",
+          "meaning": "Kaminkehrer",
+          "confidence": 0.99,
+          "comment": "Valid regional lexical equivalents (DE/AT).",
+          "context_a": "Einmal jährlich prüft der Schornsteinfeger alle Heizungsanlagen .",
+          "context_b": "Einmal jährlich prüft der Rauchfangkehrer alle Heizungsanlagen ."
+        },
+        {
+          "lemma_a": "Tabakgeschäft",
+          "lemma_b": "Trafik",
+          "relation_type": "lexical_equivalent",
+          "concept": "Geschäft",
+          "meaning": "Laden für Tabakwaren und Zeitschriften",
+          "confidence": 0.99,
+          "comment": "Valid regional lexical equivalents (DE/AT).",
+          "context_a": "Die Zeitung kauft er jeden Morgen im Tabakgeschäft .",
+          "context_b": "Die Zeitung kauft er jeden Morgen in der Trafik ."
+        },
+        {
+          "lemma_a": "Tasse",
+          "lemma_b": "Häferl",
+          "relation_type": "lexical_equivalent",
+          "concept": "Geschirr",
+          "meaning": "Trinkgefäß mit Henkel",
+          "confidence": 0.99,
+          "comment": "Valid regional lexical equivalents (DE/AT).",
+          "context_a": "Auf dem Tisch steht eine leere Tasse .",
+          "context_b": "Auf dem Tisch steht ein leeres Häferl ."
+        },
+        {
+          "lemma_a": "Treppenhaus",
+          "lemma_b": "Stiegenhaus",
+          "relation_type": "lexical_equivalent",
+          "concept": "Architektur",
+          "meaning": "Raum mit Treppe",
+          "confidence": 0.99,
+          "comment": "Valid regional lexical equivalents (DE/AT).",
+          "context_a": "Die Hausverwaltung lässt das Treppenhaus im Herbst renovieren .",
+          "context_b": "Die Hausverwaltung lässt das Stiegenhaus im Herbst renovieren ."
+        },
+        {
+          "lemma_a": "Tüte",
+          "lemma_b": "Sackerl",
+          "relation_type": "lexical_equivalent",
+          "concept": "Verpackung",
+          "meaning": "Plastik- oder Papiertüte",
+          "confidence": 0.99,
+          "comment": "Valid regional lexical equivalents (DE/AT).",
+          "context_a": "Im Geschäft verzichtete der Kunde auf eine Tüte aus Plastik .",
+          "context_b": "Im Geschäft verzichtete der Kunde auf ein Sackerl aus Plastik ."
+        }
+      ],
+      "verified_regionalisms": [],
+      "rejected": [
+        {
+          "type": "pair",
+          "lemma_a": "Auto",
+          "lemma_b": "Fahrzeug",
+          "lemma": "",
+          "relation_type": "functional_equivalent",
+          "country": "",
+          "meaning": "Motorisiertes Fortbewegungsmittel",
+          "context_a": "Das geparkte Auto blockierte die schmale Einfahrt .",
+          "context_b": "Das geparkte Fahrzeug blockierte die schmale Einfahrt .",
+          "context": "",
+          "confidence": 1.0,
+          "reason": "Hypernym/hyponym pair (Auto <-> Fahrzeug), prohibited."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "lagern",
+          "lemma_b": "lageren",
+          "lemma": "",
+          "relation_type": "lexical_equivalent",
+          "country": "",
+          "meaning": "aufbewahren, lagern",
+          "context_a": "Die Medikamente müssen dauerhaft im Kühlschrank gelagert werden .",
+          "context_b": "Die Medikamente müssen dauerhaft im Eiskasten gelagert werden .",
+          "context": "",
+          "confidence": 0.95,
+          "reason": "'lageren' is a typo / non-standard form, not a valid standard regional equivalent for 'lagern'."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Milchkaffee",
+          "lemma_b": "Melange",
+          "lemma": "",
+          "relation_type": "lexical_equivalent",
+          "country": "",
+          "meaning": "Kaffee mit Milch",
+          "context_a": "Zum Frühstück bestellt sie einen Milchkaffee .",
+          "context_b": "Zum Frühstück bestellt sie eine Melange .",
+          "context": "",
+          "confidence": 0.9,
+          "reason": "Milchkaffee and Melange are distinct coffee specialties (Melange contains specifically prepared coffee and frothed milk, often distinct from a standard Milchkaffee), not exact lexical equivalents."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Pfannkuchen",
+          "lemma_b": "Palatschink",
+          "lemma": "",
+          "relation_type": "lexical_equivalent",
+          "country": "",
+          "meaning": "Eierkuchen",
+          "context_a": "Am Sonntag backt die Großmutter Pfannkuchen mit Marmelade .",
+          "context_b": "Am Sonntag backt die Großmutter Palatschinken mit Marmelade .",
+          "context": "",
+          "confidence": 0.95,
+          "reason": "Lemma mismatch: 'Palatschink' vs plural 'Palatschinken' / singular 'Palatschinke' in context, forms do not properly align."
+        },
+        {
+          "type": "pair",
+          "lemma_a": "Tomate",
+          "lemma_b": "Paradeis",
+          "lemma": "",
+          "relation_type": "lexical_equivalent",
+          "country": "",
+          "meaning": "Tomate / Paradeiser",
+          "context_a": "Für die Suppe schneidet sie eine reife Tomate in kleine Würfel .",
+          "context_b": "Für die Suppe schneidet sie einen reifen Paradeiser in kleine Würfel .",
+          "context": "",
+          "confidence": 0.95,
+          "reason": "Lemma 'Paradeis' does not match the lemma/context form 'Paradeiser'."
+        },
+        {
+          "type": "regionalism",
+          "lemma_a": "Gesetz",
+          "lemma_b": "",
+          "lemma": "Gesetz",
+          "relation_type": "",
+          "country": "DE",
+          "meaning": "Rechtsnorm auf Bundesebene",
+          "context_a": "",
+          "context_b": "",
+          "context": "Das neue Gesetz tritt ab dem nächsten Monat in Kraft .",
+          "confidence": null,
+          "reason": "нет вердикта"
+        }
+      ],
+      "db_path": "/tmp/lingva_eval_discovery_synthetic_zcpcv2y_/eval_discovery_synthetic.db",
+      "elapsed_sec": 18.04
+    },
+    "realistic": {
+      "dataset": "realistic",
+      "documents": {
+        "a": {
+          "id": 1,
+          "filename": "DE_bericht.txt",
+          "country": "DE",
+          "external_code": null
+        },
+        "b": {
+          "id": 2,
+          "filename": "AT_bericht.txt",
+          "country": "AT",
+          "external_code": null
+        }
+      },
+      "gold": {
+        "positives": 15,
+        "hard_negatives": 10
+      },
+      "payload": {
+        "terms_a": 113,
+        "terms_b": 97
+      },
+      "distinctive_recall": {
+        "matched": 11,
+        "total": 15,
+        "recall": 0.7333
+      },
+      "discovery_recall": {
+        "matched": 11,
+        "total": 15,
+        "recall": 0.7333
+      },
+      "grounded_recall": {
+        "matched": 11,
+        "total": 15,
+        "recall": 0.7333
+      },
+      "verification": {
+        "predicted_positives": 15,
+        "tp": 11,
+        "fp": 4,
+        "fn": 4,
+        "precision": 0.7333,
+        "recall": 0.7333,
+        "f1": 0.7333,
+        "matched_gold_pairs": [
+          "aprikose & marille",
+          "brötchen & semmel",
+          "bundesheer & bundeswehr",
+          "bundestag & nationalrat",
+          "bundesverfassung & grundgesetz",
+          "fleischhauer & metzger",
+          "januar & jänner",
+          "obers & sahne",
+          "polizeiinspektion & polizeirevier",
+          "quark & topfen",
+          "rauchfangkehrer & schornsteinfeger"
+        ]
+      },
+      "fn_stages": {
+        "not_in_distinctive": [
+          "Krankenhaus / Spital",
+          "Treppenhaus / Stiegenhaus",
+          "Kartoffel / Erdapfel",
+          "Gehweg / Gehsteig"
+        ],
+        "missed_by_discovery": [],
+        "dropped_by_grounding": [],
+        "rejected_by_verification": []
+      },
+      "fn_stage_counts": {
+        "not_in_distinctive": 4,
+        "missed_by_discovery": 0,
+        "dropped_by_grounding": 0,
+        "rejected_by_verification": 0
+      },
+      "hard_negatives_passed": {
+        "total": 10,
+        "in_discovery": 0,
+        "in_grounded": 0,
+        "in_verified": 0,
+        "in_discovery_pairs": [],
+        "in_grounded_pairs": [],
+        "verified_pairs": []
+      },
+      "counts": {
+        "discovery_pairs": 15,
+        "grounded_pairs": 15,
+        "verified_pairs": 15,
+        "discovery_regionalisms": 4,
+        "grounded_regionalisms": 4,
+        "verified_regionalisms": 4
+      },
+      "verified_pairs": [
+        {
+          "lemma_a": "Bundestag",
+          "lemma_b": "Nationalrat",
+          "relation_type": "functional_equivalent",
+          "concept": "парламент",
+          "meaning": "Bundestag (DE) und Nationalrat (AT) als nationale Parlamente.",
+          "confidence": 1.0,
+          "comment": "Valid functional equivalent: national parliaments of DE and AT.",
+          "context_a": "Der Bundestag hat den Entwurf in erster Lesung beraten ;",
+          "context_b": "Der Nationalrat befasst sich in der kommenden Sitzung mit dem Vorhaben ."
+        },
+        {
+          "lemma_a": "Bundeswehr",
+          "lemma_b": "Bundesheer",
+          "relation_type": "functional_equivalent",
+          "concept": "вооруженные силы",
+          "meaning": "Bundeswehr (DE) und Bundesheer (AT) als nationale Streitkräfte.",
+          "confidence": 1.0,
+          "comment": "Valid functional equivalent: national armed forces of DE and AT.",
+          "context_a": "Bei Hochwasser leistet die Bundeswehr schnelle Hilfe , zuletzt im vergangenen Herbst .",
+          "context_b": "bei Unwettern hilft das Bundesheer ."
+        },
+        {
+          "lemma_a": "Grundgesetz",
+          "lemma_b": "Bundesverfassung",
+          "relation_type": "functional_equivalent",
+          "concept": "конституция",
+          "meaning": "Grundgesetz (DE) als Verfassungsdokument im Vergleich zur Bundesverfassung (AT).",
+          "confidence": 0.9,
+          "comment": "Valid functional equivalent: constitutional documents; note: Bundesverfassung in AT is technically the Federal Constitutional Law (B-VG), but function matches. Relation type should ideally be functional_equivalent.",
+          "context_a": "Das Grundgesetz schützt die Meinungsfreiheit ausdrücklich , darauf verweist der Bericht an mehreren Stellen .",
+          "context_b": "Die Bundesverfassung garantiert die freie Rede ;"
+        },
+        {
+          "lemma_a": "Polizeirevier",
+          "lemma_b": "Polizeiinspektion",
+          "relation_type": "functional_equivalent",
+          "concept": "полицейский участок",
+          "meaning": "Polizeirevier (DE) und Polizeiinspektion (AT) als lokale Polizeidienststellen.",
+          "confidence": 1.0,
+          "comment": "Valid functional equivalent: local police stations in DE and AT.",
+          "context_a": "Die Anzeige nimmt das nächste Polizeirevier entgegen .",
+          "context_b": "Anzeigen nimmt die nächste Polizeiinspektion entgegen ."
+        },
+        {
+          "lemma_a": "Schornsteinfeger",
+          "lemma_b": "Rauchfangkehrer",
+          "relation_type": "lexical_equivalent",
+          "concept": "трубочист",
+          "meaning": "Schornsteinfeger (DE) und Rauchfangkehrer (AT) für den Kaminkehrer.",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE / AT).",
+          "context_a": "Einmal im Jahr kontrolliert der Schornsteinfeger die Heizungen aller öffentlichen Gebäude .",
+          "context_b": "Beim Fleischhauer bedankt man sich ausdrücklich , beim Rauchfangkehrer ebenso ;"
+        },
+        {
+          "lemma_a": "Aprikose",
+          "lemma_b": "Marille",
+          "relation_type": "lexical_equivalent",
+          "concept": "абрикос",
+          "meaning": "Aprikose (DE) und Marille (AT).",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE / AT).",
+          "context_a": "Für das Buffet am Sonntag verlangt der Koch eine reife Aprikose , frischen Quark und geschlagene Sahne .",
+          "context_b": "Ein eigener Absatz dreht sich um die Marille :"
+        },
+        {
+          "lemma_a": "Kartoffel",
+          "lemma_b": "Erdäpfel",
+          "relation_type": "lexical_equivalent",
+          "concept": "картофель",
+          "meaning": "Kartoffel (DE) und Erdapfel (AT).",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE / AT).",
+          "context_a": "Dorthin wurden zuletzt dreihundert Kilo Kartoffeln angeliefert .",
+          "context_b": "Erdäpfel und Topfen kommen weiterhin aus der Region ."
+        },
+        {
+          "lemma_a": "Quark",
+          "lemma_b": "Topfen",
+          "relation_type": "lexical_equivalent",
+          "concept": "творог",
+          "meaning": "Quark (DE) und Topfen (AT).",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE / AT).",
+          "context_a": "Für das Buffet am Sonntag verlangt der Koch eine reife Aprikose , frischen Quark und geschlagene Sahne .",
+          "context_b": "Erdäpfel und Topfen kommen weiterhin aus der Region ."
+        },
+        {
+          "lemma_a": "Sahne",
+          "lemma_b": "Obers",
+          "relation_type": "lexical_equivalent",
+          "concept": "сливки",
+          "meaning": "Sahne (DE) und Obers (AT).",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE / AT).",
+          "context_a": "Für das Buffet am Sonntag verlangt der Koch eine reife Aprikose , frischen Quark und geschlagene Sahne .",
+          "context_b": "Für die Jause gibt es eine Semmel mit Butter und ein Glas Obers ."
+        },
+        {
+          "lemma_a": "Brötchen",
+          "lemma_b": "Semmel",
+          "relation_type": "lexical_equivalent",
+          "concept": "булочка",
+          "meaning": "Brötchen (DE) und Semmel (AT).",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE / AT).",
+          "context_a": "Zum Frühstück reichte man den Beschäftigten warme Brötchen mit Butter .",
+          "context_b": "Für die Jause gibt es eine Semmel mit Butter und ein Glas Obers ."
+        },
+        {
+          "lemma_a": "Metzger",
+          "lemma_b": "Fleischhauer",
+          "relation_type": "lexical_equivalent",
+          "concept": "мясник",
+          "meaning": "Metzger (DE) und Fleischhauer (AT).",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE / AT).",
+          "context_a": "Beim Metzger um die Ecke kauft die Küche regelmäßig Hackfleisch .",
+          "context_b": "Beim Fleischhauer bedankt man sich ausdrücklich , beim Rauchfangkehrer ebenso ;"
+        },
+        {
+          "lemma_a": "Januar",
+          "lemma_b": "Jänner",
+          "relation_type": "lexical_equivalent",
+          "concept": "январь",
+          "meaning": "Januar (DE) und Jänner (AT).",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE / AT).",
+          "context_a": "Der Rechenschaftsbericht der Stadtverwaltung liegt seit Anfang Januar vor und umfasst mehr als zweihundert Seiten .",
+          "context_b": "Die Zahlen selbst wurden erst Mitte Jänner veröffentlicht ."
+        },
+        {
+          "lemma_a": "Gehwege",
+          "lemma_b": "Gehsteig",
+          "relation_type": "lexical_equivalent",
+          "concept": "тротуар",
+          "meaning": "Gehweg (DE) und Gehsteig (AT).",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE / AT).",
+          "context_a": "Die Gehwege vor den Grundstücken räumt der Winterdienst seit dem ersten Schneefall täglich .",
+          "context_b": "Entlang des Baches führt ein neuer Gehsteig , der noch vor dem Winter fertiggestellt werden soll ."
+        },
+        {
+          "lemma_a": "Treppenhäuser",
+          "lemma_b": "Stiegenhäuser",
+          "relation_type": "lexical_equivalent",
+          "concept": "лестничная клетка",
+          "meaning": "Treppenhaus (DE) und Stiegenhaus (AT).",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (DE / AT).",
+          "context_a": "In den Treppenhäusern der Schulen wurden neue Beleuchtungen montiert , was die Verwaltung als Beitrag zum Klimaschutz wertet .",
+          "context_b": "In den Stiegenhäusern der Amtsgebäude hat man zuerst die Leitungen ausgetauscht ."
+        },
+        {
+          "lemma_a": "Krankenhaus",
+          "lemma_b": "Spitäler",
+          "relation_type": "lexical_equivalent",
+          "concept": "больница",
+          "meaning": "Krankenhaus (DE) und Spital/Spitäler (AT/CH).",
+          "confidence": 1.0,
+          "comment": "Valid regional lexical equivalents (Singular/Plural lemma mismatch, but clearly corresponding regional variants for hospital).",
+          "context_a": "Für die Sanierung der beiden Krankenhäuser sind insgesamt vierzig Millionen Euro vorgesehen .",
+          "context_b": "Auffällig ist der hohe Anteil , der in die Erneuerung der Spitäler fließt ."
+        }
+      ],
+      "verified_regionalisms": [
+        {
+          "side": "B",
+          "lemma": "Häferl",
+          "country": "AT",
+          "meaning": "Tasse, Becher",
+          "confidence": 1.0,
+          "comment": "Häferl является типичным австрийским регионализмом для обозначения чашки или кружки.",
+          "context": "in der Kassa nebenan gab es Palatschinken und ein Häferl Kaffee ."
+        },
+        {
+          "side": "B",
+          "lemma": "Trafik",
+          "country": "AT",
+          "meaning": "Tabakwarengeschäft, Kiosk",
+          "confidence": 1.0,
+          "comment": "Trafik — стандартный австрийский термин для табачного киоска/киоска.",
+          "context": "In der Trafik liegt der Bericht ab Montag zur Einsicht auf ."
+        },
+        {
+          "side": "B",
+          "lemma": "Jause",
+          "country": "AT",
+          "meaning": "Brotzeit, Zwischenmahlzeit",
+          "confidence": 1.0,
+          "comment": "Jause — общепринятый австрийский регионализм для перекуса или второй завтрак/полдник.",
+          "context": "Für die Jause gibt es eine Semmel mit Butter und ein Glas Obers ."
+        },
+        {
+          "side": "B",
+          "lemma": "Palatschinken",
+          "country": "AT",
+          "meaning": "Pfannkuchen, Eierkuchen",
+          "confidence": 1.0,
+          "comment": "Palatschinken — традиционный австрийский регионализм для блинчиков.",
+          "context": "in der Kassa nebenan gab es Palatschinken und ein Häferl Kaffee ."
+        }
+      ],
+      "rejected": [],
+      "db_path": "/tmp/lingva_eval_discovery_realistic_zb_tqirk/eval_discovery_realistic.db",
+      "elapsed_sec": 9.25
+    }
+  },
+  "live": {
+    "status": "ok",
+    "documents": {
+      "a": {
+        "id": 19,
+        "filename": "IMK-Bericht.pdf",
+        "country": "DE",
+        "external_code": null
+      },
+      "b": {
+        "id": 20,
+        "filename": "1116-2400.pdf",
+        "country": "CH",
+        "external_code": null
+      }
+    },
+    "payload": {
+      "terms_a": 273,
+      "terms_b": 276
+    },
+    "counts": {
+      "discovery_pairs": 3,
+      "grounded_pairs": 3,
+      "verified_pairs": 2,
+      "discovery_regionalisms": 7,
+      "grounded_regionalisms": 7,
+      "verified_regionalisms": 3
+    },
+    "gold": "N/A (живая пара без разметки)",
+    "orthographic": [
+      {
+        "word_a": "anschließend",
+        "word_b": "anschliessend",
+        "confidence": "ORTHOGRAPHIC"
+      },
+      {
+        "word_a": "ausschließlich",
+        "word_b": "ausschliesslich",
+        "confidence": "ORTHOGRAPHIC"
+      },
+      {
+        "word_a": "außerhalb",
+        "word_b": "ausserhalb",
+        "confidence": "ORTHOGRAPHIC"
+      },
+      {
+        "word_a": "Gemäß",
+        "word_b": "Gemäss",
+        "confidence": "ORTHOGRAPHIC"
+      },
+      {
+        "word_a": "groß",
+        "word_b": "gross",
+        "confidence": "ORTHOGRAPHIC"
+      },
+      {
+        "word_a": "Straßenverkehrsgesetz",
+        "word_b": "Strassenverkehrsgesetz",
+        "confidence": "ORTHOGRAPHIC"
+      }
+    ],
+    "verified_pairs": [
+      {
+        "lemma_a": "KCanG",
+        "lemma_b": "BetmG",
+        "relation_type": "functional_equivalent",
+        "concept": "Betäubungsmittelgesetz",
+        "meaning": "Gesetz über Betäubungsmittel und psychotrope Stoffe (DE: Konsumcannabisgesetz/Cannabisgesetz vs CH: Betäubungsmittelgesetz)",
+        "confidence": 0.9,
+        "comment": "Valid functional equivalent of drug control laws in DE and CH.",
+        "context_a": "2025 war im Vergleich zu 2024 das erste vollständige Kalenderjahr , in dem Verstöße im Zusammenhang mit Cannabis unter den neuen Bestimmungen des Konsumentencannabisgesetz ( KCanG ) erfasst wurden . | Das Berichtsjahr 2025 war im Vergleich…",
+        "context_b": "Strafgesetzbuch ( StGB ) 10 2.3.2 Betäubungsmittelgesetz ( BetmG ) 16 2.3.3 Ausländer- und Integrationsgesetz ( AIG ) | 50 3.9 Betäubungsmittelgesetz ( BetmG ) 51 3.9.1 Betäubungsmittelgesetz : Verteilung nach Form der Widerhandlung 51 3.9…"
+      },
+      {
+        "lemma_a": "AufenthG",
+        "lemma_b": "AIG",
+        "relation_type": "functional_equivalent",
+        "concept": "Ausländerrecht",
+        "meaning": "Gesetz über den Aufenthalt, die Erwerbstätigkeit und die Integration von Ausländern (DE: AufenthG vs CH: AIG)",
+        "confidence": 0.9,
+        "comment": "Valid functional equivalent of immigration/residence laws in DE and CH.",
+        "context_a": "AufenthG | § 95 Abs. 1 Nr. 1 , 2 und Abs. 2 Nr. 1b AufenthG",
+        "context_b": "Strafgesetzbuch ( StGB ) 10 2.3.2 Betäubungsmittelgesetz ( BetmG ) 16 2.3.3 Ausländer- und Integrationsgesetz ( AIG ) | Sicherstellungen von Substanzen 57 3.10 Ausländer- und Integrationsgesetz ( AIG ) 58 3.10.1 Ausländer- und Integrations…"
+      }
+    ],
+    "verified_regionalisms": [
+      {
+        "side": "A",
+        "lemma": "BKA",
+        "country": "DE",
+        "meaning": "Bundeskriminalamt",
+        "confidence": 1.0,
+        "comment": "Valid German federal state authority term.",
+        "context": "Auf der Homepage des Bundeskriminalamtes ( BKA ) ( www.bka.de ) ist über den Pfad „ Aktuelle Informati- onen / Statistiken und Lagebilder “ die Polizeiliche Kriminalstatistik ( PKS ) zu finden . | Welche einzelnen Straftatenschlüssel den S…"
+      },
+      {
+        "side": "B",
+        "lemma": "BFS",
+        "country": "CH",
+        "meaning": "Bundesamt für Statistik",
+        "confidence": 1.0,
+        "comment": "Valid Swiss federal state authority term.",
+        "context": "Fast alle vom BFS publizierten Dokumente werden auf dem Portal | Kriminalität und Strafrecht , BFS Herausgeber Bundesamt für Statistik ( BFS )"
+      },
+      {
+        "side": "B",
+        "lemma": "Kanton",
+        "country": "CH",
+        "meaning": "Gliedstaat der Schweizerischen Eidgenossenschaft",
+        "confidence": 1.0,
+        "comment": "Valid Swiss state/administrative term (canton).",
+        "context": "Strafgesetzbuch : Straftaten nach Kanton 68 4.1.6 Straftaten der digitalen Kriminalität nach Modus Operandi 70 4.1.7 Straftaten gegen das Betäubungsmittelgesetz 72 4.1.8 Betäubungsmittelgesetz : | Straftaten nach Kanton 74 4.1.9 Straftaten…"
+      }
+    ],
+    "rejected": [
+      {
+        "type": "pair",
+        "lemma_a": "BKA",
+        "lemma_b": "BFS",
+        "lemma": "",
+        "relation_type": "functional_equivalent",
+        "country": "",
+        "meaning": "Bundesbehörden für amtliche Statistiken und Kriminalstatistik",
+        "context_a": "Auf der Homepage des Bundeskriminalamtes ( BKA ) ( www.bka.de ) ist über den Pfad „ Aktuelle Informati- onen / Statistiken und Lagebilder “ die Polizeiliche Kriminalstatistik ( PKS ) zu finden . | Welche einzelnen Straftatenschlüssel den S…",
+        "context_b": "Fast alle vom BFS publizierten Dokumente werden auf dem Portal | Kriminalität und Strafrecht , BFS Herausgeber Bundesamt für Statistik ( BFS )",
+        "context": "",
+        "confidence": 0.0,
+        "reason": "BKA (investigative police agency) and BFS (statistical office) have completely different mandates and profiles."
+      }
+    ],
+    "elapsed_sec": 6.52
+  }
+}

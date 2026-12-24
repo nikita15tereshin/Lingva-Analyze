@@ -361,7 +361,7 @@ def test_discovery_prompt_recall_and_verification_precision():
     ])
     assert "ТОЧНОСТЬ" in verification
     assert "precision" in verification.lower()
-    assert "BKA" in verification and "BFS" in verification
+    assert "Schulministerium" in verification and "Wetterdienst" in verification
 
 
 # --- 10. R&D-2: строгий фильтр регионализмов и детерминизм LLM --------------
@@ -419,19 +419,165 @@ def test_prompts_encode_regional_and_hierarchy_rules():
     """Промпты: regional = lexical_equivalent, запрет гиперонимов, аналоги законов."""
     discovery = compare_llm._discovery_prompt({
         "country_a": "DE", "country_b": "CH",
-        "terms_a": ["AufenthG"], "terms_b": ["AIG"],
+        "terms_a": ["TermA"], "terms_b": ["TermB"],
     })
-    assert "AufenthG" in discovery and "AIG" in discovery
     assert "functional_equivalent" in discovery
+    assert "не дублируй" in discovery.lower()
 
     verification = compare_llm._verification_prompt([
         {"id": 0, "type": "pair", "relation_type": "lexical_equivalent"},
     ])
     lowered = verification.lower()
-    assert "januar" in lowered and "jänner" in lowered
+    assert "velo" in lowered and "fahrrad" in lowered
+    assert "nachtessen" in lowered and "abendessen" in lowered
     assert "гипероним" in lowered
-    assert "auto" in lowered and "fahrzeug" in lowered
-    assert "eiskasten" in lowered
-    assert "skid" in lowered
+    assert "apfel" in lowered and "obst" in lowered
+    assert "regenschirm" in lowered
+    assert "abfall" in lowered and "umweltgesetz" in lowered
+    assert "имена собственные" in lowered
+    assert "политические партии" in lowered
+    assert "sofa" in lowered and "couch" in lowered
+
+
+# --- 11. R&D-2.5: дедупликация pairs vs regionalisms, большие списки -------
+
+def test_run_llm_compare_dedupes_regionalisms_confirmed_as_pairs(db):
+    """Лемма из подтверждённой пары не дублируется в regionalisms (по стороне A/B)."""
+    doc_a = create_document(db, filename="de.pdf", country="DE")
+    doc_b = create_document(db, filename="ch.pdf", country="CH")
+    save_nlp_data_to_db(db, doc_a.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "AufenthG", "lemma": "AufenthG", "pos": "NOUN"},
+        {"word": "BKA", "lemma": "BKA", "pos": "NOUN"},
+    ]}]})
+    save_nlp_data_to_db(db, doc_b.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "AIG", "lemma": "AIG", "pos": "NOUN"},
+    ]}]})
+
+    def _batch_ids(prompt):
+        for line in prompt.splitlines():
+            if line.startswith("items: "):
+                return [int(e["id"]) for e in json.loads(line[len("items: "):])]
+        return []
+
+    def fake_llm(prompt):
+        if "terms_a:" in prompt:
+            return json.dumps({
+                "pairs": [{
+                    "lemma_a": "AufenthG", "lemma_b": "AIG",
+                    "relation_type": "functional_equivalent",
+                    "confidence": 0.9, "comment": "ok",
+                }],
+                "regionalisms": [
+                    {"side": "B", "lemma": "AIG", "country": "CH", "confidence": 0.9},
+                    {"side": "A", "lemma": "BKA", "country": "DE", "confidence": 0.9},
+                ],
+            }, ensure_ascii=False)
+        return json.dumps({
+            "items": [
+                {"id": i, "verified": True, "confidence": 0.9, "comment": "ok"}
+                for i in _batch_ids(prompt)
+            ],
+        }, ensure_ascii=False)
+
+    res = compare_documents(db, doc_a.id, doc_b.id)
+    outcome = compare_llm.run_llm_compare(res, db=db, llm_call=fake_llm)
+
+    pair_labels = {(p["lemma_a"], p["lemma_b"]) for p in outcome["pairs"]}
+    assert ("AufenthG", "AIG") in pair_labels
+
+    regional_lemmas = {
+        (r["side"], (r.get("lemma") or "").lower()) for r in outcome["regionalisms"]
+    }
+    # AIG вошёл в подтверждённую пару (сторона B) -> не дублируется
+    assert ("B", "aig") not in regional_lemmas
+    # BKA не в паре -> остаётся регионализмом
+    assert ("A", "bka") in regional_lemmas
+
+
+def test_prompts_drop_general_synonyms_and_flag_common_german_synonyms():
+    """v5: убраны нерегиональные примеры; добавлен запрет общенемецких синонимов."""
+    big = compare_llm._discovery_prompt({
+        "country_a": "DE", "country_b": "CH",
+        "terms_a": [f"TermA{i}" for i in range(150)],
+        "terms_b": [f"TermB{i}" for i in range(150)],
+    })
+    assert ">100" not in big
+    assert "Miete/Pacht" not in big
+    assert "Bewerber/qualifiziert" not in big
+    assert "Sofa <-> Couch" in big
+    assert "Abfall != Umweltgesetz" in big
+
+    verification = compare_llm._verification_prompt([{"id": 0, "type": "pair"}])
+    assert "Sofa <-> Couch" in verification
+
+
+def test_verification_prompt_allows_pos_and_forbids_substance_law_pair():
+    prompt = compare_llm._verification_prompt([{"id": 0, "type": "pair"}])
+    lowered = prompt.lower()
+    assert "разная часть речи" in lowered
+    assert "functional_equivalent" in lowered
+    assert "lexical_equivalent" in lowered
+    assert "объект/вещество" in lowered
+    assert "abfall" in lowered and "umweltgesetz" in lowered
+
+
+def test_prompts_have_no_eval_leak():
+    """В промптах Discovery/Verification нет gold/hard-negative лемм из data/eval/*."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    forbidden: set[str] = set()
+    for fn in ("synthetic.json", "realistic.json"):
+        data = json.loads((root / "data" / "eval" / fn).read_text(encoding="utf-8"))
+        gold = data["gold"]
+        for section in ("positive_pairs", "hard_negatives"):
+            for g in gold[section]:
+                for key in ("de_lemma", "at_lemma", "de_form", "at_form"):
+                    val = (g.get(key) or "").strip().lower()
+                    if val:
+                        forbidden.add(val)
+
+    discovery = compare_llm._discovery_prompt({
+        "country_a": "DE", "country_b": "CH",
+        "terms_a": [f"ZztermA{i}" for i in range(150)],
+        "terms_b": [f"ZztermB{i}" for i in range(150)],
+    })
+    verification = compare_llm._verification_prompt([
+        {"id": 0, "type": "pair", "lemma_a": "", "lemma_b": ""},
+        {"id": 1, "type": "regionalism", "lemma": ""},
+    ])
+    text = (discovery + "\n" + verification).lower()
+    leaked = sorted(
+        term for term in forbidden
+        if re.search(rf"(?<![a-zäöüß]){re.escape(term)}(?![a-zäöüß])", text)
+    )
+    assert leaked == []
+
+
+def test_orthographic_pairs_empty_for_de_at(db):
+    """DE<->AT: ß<->ss пары пусты; с CH или None — ищутся."""
+    def _mk(country, tokens):
+        doc = create_document(
+            db, filename=f"d_{country}_{tokens[0]['word']}.pdf", country=country,
+        )
+        save_nlp_data_to_db(db, doc.id, {"sentences": [{"sent_id": 0, "tokens": tokens}]})
+        return doc
+
+    de = _mk("DE", [
+        {"word": "Straße", "lemma": "Straße", "pos": "NOUN"},
+        {"word": "Einfluss", "lemma": "Einfluss", "pos": "NOUN"},
+    ])
+    at = _mk("AT", [
+        {"word": "Strasse", "lemma": "Strasse", "pos": "NOUN"},
+        {"word": "Einfluß", "lemma": "Einfluß", "pos": "NOUN"},
+    ])
+    assert compare_documents(db, de.id, at.id)["semantic_candidates"]["orthographic"] == []
+
+    ch = _mk("CH", [{"word": "Strasse", "lemma": "Strasse", "pos": "NOUN"}])
+    assert compare_documents(db, de.id, ch.id)["semantic_candidates"]["orthographic"]
+
+    none_doc = _mk(None, [{"word": "Strasse", "lemma": "Strasse", "pos": "NOUN"}])
+    assert compare_documents(db, de.id, none_doc.id)["semantic_candidates"]["orthographic"]
 
 

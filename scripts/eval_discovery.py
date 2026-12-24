@@ -612,6 +612,15 @@ def run_live(doc_a_id: int, doc_b_id: int, args, base_call) -> dict:
             "verified_regionalisms": len(outcome.get("regionalisms") or []),
         },
         "gold": "N/A (живая пара без разметки)",
+        "orthographic": [
+            {
+                "word_a": it.get("word_a") or "",
+                "word_b": it.get("word_b") or "",
+                "confidence": it.get("confidence"),
+            }
+            for it in ((res.get("semantic_candidates") or {}).get("orthographic") or [])
+            if isinstance(it, dict)
+        ],
         "verified_pairs": [_pair_dump(it) for it in (outcome.get("pairs") or [])],
         "verified_regionalisms": [_regional_dump(it) for it in (outcome.get("regionalisms") or [])],
         "rejected": _collect_rejected(recorder.verify_batches),
@@ -736,6 +745,11 @@ def _print_live_report(report: dict) -> None:
         )
         print(f"      ctx_a: {it['context_a'] or '-'}")
         print(f"      ctx_b: {it['context_b'] or '-'}")
+    ortho = report.get("orthographic") or []
+    print()
+    print(f"--- orthographic pairs ({len(ortho)}) ---")
+    for it in ortho:
+        print(f"  {it['word_a']} ~ {it['word_b']}")
     print()
     print(f"--- verified regionalisms ({len(report['verified_regionalisms'])}) ---")
     for it in report["verified_regionalisms"]:
@@ -772,6 +786,10 @@ def _parse_args() -> argparse.Namespace:
         help="Не запускать живой прогон по PostgreSQL.",
     )
     parser.add_argument(
+        "--skip-datasets", action="store_true",
+        help="Не запускать прогон по датасетам (только живая пара).",
+    )
+    parser.add_argument(
         "--fake-llm", action="store_true",
         help="Детерминированный fake-LLM (smoke-тест без сети).",
     )
@@ -803,6 +821,8 @@ def main() -> int:
             return complete_once(prompt, temperature=_LLM_TEMPERATURE)
 
     names = ["synthetic", "realistic"] if args.dataset == "all" else [args.dataset]
+    if args.skip_datasets:
+        names = []
     reports: dict[str, dict] = {}
     for name in names:
         dataset = _load_dataset(DATASET_FILES[name], name)
