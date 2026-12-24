@@ -71,11 +71,13 @@ def analyze_semantic_context_stream(word: str, sentence: str, expected_region: s
         yield f"\n\nОшибка при обращении к нейросети: {str(e)}"
 
 
-def complete_once(prompt: str) -> str:
+def complete_once(prompt: str, temperature: float = 0.1) -> str:
     """Одиночный (не потоковый) запрос к настроенному провайдеру.
 
     Используется гибридным классификатором P7: спорные случаи уходят в LLM
     одним пакетом, ответ нужен целиком для разбора построчных вердиктов.
+    temperature по умолчанию 0.1; новый контур Discovery/Verification передаёт
+    temperature=0.0 для воспроизводимости выдачи.
     """
     settings = load_raw()
     if not settings["api_key"]:
@@ -89,7 +91,7 @@ def complete_once(prompt: str) -> str:
                         "Follow the required output format exactly."},
             {"role": "user", "content": prompt},
         ],
-        temperature=0.1,
+        temperature=temperature,
     )
     return response.choices[0].message.content or ""
 

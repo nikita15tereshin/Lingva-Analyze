@@ -178,7 +178,7 @@ def test_discover_compare_candidates_splits_pairs_and_regionalisms(monkeypatch):
     }
     monkeypatch.setattr(
         compare_llm, "complete_once",
-        lambda prompt: json.dumps(fake, ensure_ascii=False),
+        lambda prompt, temperature=0.1: json.dumps(fake, ensure_ascii=False),
     )
     result = compare_llm.discover_compare_candidates(payload)
     assert len(result["pairs"]) == 1
@@ -362,5 +362,76 @@ def test_discovery_prompt_recall_and_verification_precision():
     assert "ТОЧНОСТЬ" in verification
     assert "precision" in verification.lower()
     assert "BKA" in verification and "BFS" in verification
+
+
+# --- 10. R&D-2: строгий фильтр регионализмов и детерминизм LLM --------------
+
+def test_ground_regionalism_requires_zero_freq_other():
+    """Регионализм стороны A допускается только при freq_b == 0 (и наоборот)."""
+    discovered = {
+        "pairs": [],
+        "regionalisms": [
+            {"side": "A", "lemma": "PKS", "country": "DE"},     # есть и в B -> отсев
+            {"side": "A", "lemma": "BKA", "country": "DE"},     # только в A -> ок
+            {"side": "B", "lemma": "BetmG", "country": "CH"},   # только в B -> ок
+            {"side": "B", "lemma": "PKS", "country": "CH"},     # есть и в A -> отсев
+        ],
+    }
+    index_a = {"PKS": [(0, 0), (0, 1)], "BKA": [(0, 2)]}
+    index_b = {"PKS": [(0, 0)], "BetmG": [(0, 1)]}
+
+    grounded = compare_llm.ground_discovered_items(discovered, index_a, index_b)
+    lemmas = {r["lemma"] for r in grounded["regionalisms"]}
+
+    assert "BKA" in lemmas        # сторона A, freq_b == 0
+    assert "BetmG" in lemmas      # сторона B, freq_a == 0
+    assert "PKS" not in lemmas    # встречается в обоих документах -> не регионализм
+
+
+def test_discovery_and_verification_use_deterministic_temperature(monkeypatch):
+    """Discovery и Verification зовут LLM с temperature=0.0 (детерминизм)."""
+    temps: list[float] = []
+
+    def fake_complete_once(prompt, temperature=0.1):
+        temps.append(temperature)
+        if "terms_a:" in prompt:
+            return json.dumps({"pairs": [], "regionalisms": []}, ensure_ascii=False)
+        return json.dumps(
+            {"items": [{"id": 0, "verified": True, "confidence": 0.9, "comment": "ok"}]},
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr(compare_llm, "complete_once", fake_complete_once)
+
+    compare_llm.discover_compare_candidates({
+        "country_a": "DE", "country_b": "CH",
+        "terms_a": ["Bedrohung"], "terms_b": ["Drohung"],
+    })
+    compare_llm.verify_grounded_items({
+        "pairs": [{"lemma_a": "Bedrohung", "lemma_b": "Drohung"}],
+        "regionalisms": [],
+    })
+
+    assert temps == [0.0, 0.0]
+
+
+def test_prompts_encode_regional_and_hierarchy_rules():
+    """Промпты: regional = lexical_equivalent, запрет гиперонимов, аналоги законов."""
+    discovery = compare_llm._discovery_prompt({
+        "country_a": "DE", "country_b": "CH",
+        "terms_a": ["AufenthG"], "terms_b": ["AIG"],
+    })
+    assert "AufenthG" in discovery and "AIG" in discovery
+    assert "functional_equivalent" in discovery
+
+    verification = compare_llm._verification_prompt([
+        {"id": 0, "type": "pair", "relation_type": "lexical_equivalent"},
+    ])
+    lowered = verification.lower()
+    assert "januar" in lowered and "jänner" in lowered
+    assert "гипероним" in lowered
+    assert "auto" in lowered and "fahrzeug" in lowered
+    assert "eiskasten" in lowered
+    assert "skid" in lowered
 
 

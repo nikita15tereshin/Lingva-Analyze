@@ -346,6 +346,18 @@ def save_verified_compare_items(
 _DISCOVERY_RELATION_TYPES = ("lexical_equivalent", "functional_equivalent")
 # Батч верификации: 15-20 элементов на один LLM-вызов.
 _VERIFY_BATCH_SIZE = 15
+# Детерминированная температура для нового контура Discovery/Verification.
+_LLM_TEMPERATURE = 0.0
+
+
+def _call_llm(llm_call, prompt: str) -> str:
+    """Вызов LLM для Discovery/Verification с фиксированной temperature=0.
+
+    Если передан llm_call (тесты/инъекция), вызываем его как есть без kwargs.
+    """
+    if llm_call is not None:
+        return llm_call(prompt)
+    return complete_once(prompt, temperature=_LLM_TEMPERATURE)
 
 
 def _is_discovery_term(value: str | None) -> bool:
@@ -477,9 +489,15 @@ def _discovery_prompt(payload: dict) -> str:
         "functional_equivalent — близкие по функции/роли понятия или ведомства;",
         "- поля: lemma_a, lemma_b, relation_type, concept, meaning, confidence (0..1), comment.",
         "",
+        "ВАЖНО про страновые законы и институты: прежде чем отправлять их в regionalisms, "
+        "проверь, нет ли аналогичного закона/института на второй стороне (например, "
+        "закон об иностранцах DE AufenthG <-> CH AIG, наркозакон DE BtMG/KCanG <-> "
+        "CH BetmG). Если аналог есть — свяжи их как пару с relation_type "
+        "'functional_equivalent' в pairs, а НЕ дублируй в regionalisms.",
+        "",
         "Задача B (regionalisms): найди ВСЕ характерные региональные/страновые слова и "
-        "аббревиатуры документа A и B, не имеющие прямой пары во втором документе "
-        "(например, швейцарские законы BetmG, AIG; немецкие ведомственные термины).",
+        "аббревиатуры документа A и B, у которых НЕТ аналога во втором документе "
+        "(например, локальные ведомственные/правовые термины одной страны).",
         "- side: 'A' или 'B'; lemma строго из списка соответствующей стороны;",
         "- country: DE | AT | CH; meaning — немецкий эквивалент; confidence (0..1); comment.",
         "",
@@ -496,14 +514,22 @@ def discover_compare_candidates(payload: dict, llm_call=None) -> dict:
     payload = payload or {}
     if not (payload.get("terms_a") or payload.get("terms_b")):
         return {"pairs": [], "regionalisms": []}
-    caller = llm_call or complete_once
-    raw = caller(_discovery_prompt(payload))
+    raw = _call_llm(llm_call, _discovery_prompt(payload))
     parsed = _parse_json_response(raw)
     return _normalize_discovery_result(parsed)
 
 
 def _index_lemma_map(index: dict | None) -> dict[str, str]:
     return {(lemma or "").lower(): lemma for lemma in (index or {}) if lemma}
+
+
+def _index_freq(index: dict | None) -> dict[str, int]:
+    """{lemma_lower: частота} для индекса документа {lemma: [occurrences]}."""
+    return {
+        (lemma or "").lower(): len(occurrences or [])
+        for lemma, occurrences in (index or {}).items()
+        if lemma
+    }
 
 
 def _ctx_for(contexts: dict | None, lemma: str) -> list[str]:
@@ -525,9 +551,15 @@ def ground_discovered_items(
     Оставляются только lemma_a/lemma_b/lemma, реально присутствующие в индексе
     соответствующего документа (case-insensitive матч к реальной лемме БД),
     с подстановкой до 2 реальных предложений-контекстов.
+
+    Для regionalisms дополнительно действует строгое правило: слово стороны A
+    допускается как регионализм, только если его частота в документе B равна 0
+    (и симметрично B -> freq_a == 0).
     """
     map_a = _index_lemma_map(index_a)
     map_b = _index_lemma_map(index_b)
+    freq_a = _index_freq(index_a)
+    freq_b = _index_freq(index_b)
     grounded_pairs: list[dict] = []
     grounded_regional: list[dict] = []
     for item in (discovered or {}).get("pairs") or []:
@@ -560,6 +592,13 @@ def ground_discovered_items(
             _clean_term(item.get("lemma") or "").lower()
         )
         if not real:
+            continue
+        # Строгое кодовое правило для регионализмов: термин стороны A может быть
+        # регионализмом, только если он НЕ встречается в документе B (freq_b == 0);
+        # симметрично для стороны B (freq_a == 0). Частотная асимметрия >=5x
+        # допустима только для пар (отбор distinctive), но не для регионализмов.
+        freq_other = (freq_b if side == "A" else freq_a).get(real.lower(), 0)
+        if freq_other > 0:
             continue
         ctx = _ctx_for(contexts_a if side == "A" else contexts_b, real)
         grounded_regional.append({
@@ -658,7 +697,19 @@ def _verification_prompt(batch: list[dict]) -> str:
         "по основному профилю и мандату, а не только по роли «издатель данного отчёта» "
         "(например, полицейское ведомство BKA ≠ статистическое ведомство BFS).",
         "Для regionalisms проверяй, что country соответствует документу стороны и что "
-        "термин действительно характерен для этой страны/региона.",
+        "термин действительно характерен для этой страны/региона. Не подтверждай как "
+        "regionalism чисто локальные аббревиатуры конкретных исследований/проектов "
+        "(например, SKiD), если это не страновой/региональный термин или институт.",
+        "Региональные варианты одного и того же понятия (DE/AT/CH: Januar <-> Jänner, "
+        "Bundeswehr <-> Bundesheer, Aprikose <-> Marille) — это ВАЛИДНЫЕ "
+        "lexical_equivalent; НЕ отклоняй их формулировкой «regional variants, not "
+        "lexical_equivalent».",
+        "НЕ отклоняй пару только из-за нижнего регистра леммы (например, eiskasten vs "
+        "Eiskasten), если контекст подтверждает существительное и эквивалентность.",
+        "ЗАПРЕЩЕНО подтверждать пары «гипероним <-> гипоним» / «частное <-> широкая "
+        "категория» (например, Auto <-> Fahrzeug, Polizei <-> Behörde, Mord <-> "
+        "Tötungsdelikt) как functional_equivalent или lexical_equivalent — всегда "
+        "verified=false.",
         "Верни ТОЛЬКО JSON-объект без пояснений:",
         '{"items": [{"id": int, "verified": bool, "confidence": float, "comment": str}]}',
         "items: " + json.dumps(batch, ensure_ascii=False),
@@ -685,7 +736,6 @@ def verify_grounded_items(
         entries.append({"id": len(entries), "type": "regionalism", "item": item})
     if not entries:
         return {"pairs": [], "regionalisms": []}
-    caller = llm_call or complete_once
     batch_size = max(1, int(batch_size or _VERIFY_BATCH_SIZE))
     verdicts: dict[int, dict] = {}
     for start in range(0, len(entries), batch_size):
@@ -706,7 +756,7 @@ def verify_grounded_items(
                 "context_b": item.get("context_b") or "",
                 "context": item.get("context") or "",
             })
-        raw = caller(_verification_prompt(batch))
+        raw = _call_llm(llm_call, _verification_prompt(batch))
         parsed = _parse_json_response(raw)
         items = parsed.get("items") if isinstance(parsed, dict) else None
         if not isinstance(items, list):

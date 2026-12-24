@@ -795,9 +795,12 @@ def main() -> int:
     if args.fake_llm:
         base_call = _fake_llm_call
     else:
+        from src.analysis.compare_llm import _LLM_TEMPERATURE
         from src.analysis.llm import complete_once
 
-        base_call = complete_once
+        def base_call(prompt: str) -> str:
+            # Детерминированный вызов: тот же temperature=0.0, что и в _call_llm.
+            return complete_once(prompt, temperature=_LLM_TEMPERATURE)
 
     names = ["synthetic", "realistic"] if args.dataset == "all" else [args.dataset]
     reports: dict[str, dict] = {}
