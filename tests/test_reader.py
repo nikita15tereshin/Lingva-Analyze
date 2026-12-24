@@ -84,3 +84,22 @@ def test_normalize_keeps_capitalization():
     assert normalize_text("Das  Gymnasium") == "Das Gymnasium"
 
 
+def test_read_pdf_strips_page_numbers_and_running_headers():
+    """T7: номер страницы и бегущий колонтитул отбрасываются, контент остаётся."""
+    doc = fitz.open()
+    for i in range(1, 5):
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((50, 30), "POLIZEILICHE KRIMINALSTATISTIK")
+        page.insert_text((50, 120), f"Inhalt Satz Nummer {i}.")
+        page.insert_text((50, 800), str(i))
+    pdf_bytes = doc.write()
+    doc.close()
+
+    text = read_pdf(io.BytesIO(pdf_bytes))
+    assert "Inhalt Satz Nummer 1." in text
+    assert "Inhalt Satz Nummer 4." in text
+    assert "POLIZEILICHE KRIMINALSTATISTIK" not in text  # бегущий колонтитул
+    lines = [ln.strip() for ln in text.splitlines()]
+    assert "1" not in lines and "4" not in lines          # номера страниц убраны
+
+

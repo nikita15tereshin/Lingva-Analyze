@@ -191,13 +191,20 @@ _COMPARE_EXACT_COLUMNS = [
     "relation_type", "lemma", "pos", "freq_a", "freq_b",
     "word_forms_a", "word_forms_b", "contexts_a", "contexts_b",
 ]
+# Лист «QA_Rejects»: отбракованные/спорные элементы с причиной (T7).
+_COMPARE_QA_COLUMNS = ["source", "lemma", "reason", "detail"]
 
 _LEMMA_EDGE_RE = re.compile(r"^[^0-9A-Za-zÄÖÜäöüß]+|[^0-9A-Za-zÄÖÜäöüß]+$")
+# Битый токен: ZWSP или управляющие символы (мягкий перенос U+00AD сюда НЕ входит).
+_BROKEN_TOKEN_RE = re.compile(r"[\u200b\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 def _is_noise_report_lemma(value: object) -> bool:
-    """Шум для отчёта: без букв, одиночный символ/цифры/пунктуация."""
-    text = _clean_text(value).replace("\u200b", "")
+    """Шум для отчёта: без букв/одиночный символ или битый токен (ZWSP/управляющие)."""
+    raw = "" if value is None else str(value)
+    if _BROKEN_TOKEN_RE.search(raw):
+        return True  # битый токен уходит в QA_Rejects, не в чистые листы
+    text = _clean_text(raw).replace("\u200b", "")
     cleaned = _LEMMA_EDGE_RE.sub("", text).strip("-").strip()
     if not cleaned:
         return True
@@ -456,6 +463,64 @@ def _comparison_regional_rows(compare_res: dict, llm_items) -> list[dict]:
     return rows
 
 
+def _comparison_qa_reject_rows(compare_res: dict, llm_items) -> list[dict]:
+    """Лист «QA_Rejects»: отбракованные/спорные элементы с причиной (T7).
+
+    Обычный шум-пунктуация сюда не пишется (он уже отсеян из чистых листов);
+    фиксируются: спорные матчи LLM (region_review), отклонённые kind=other,
+    неполные пары и битые токены (управляющие символы/ZWSP).
+    """
+    rows: list[dict] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def _add(source: str, lemma: str, reason: str, detail: str = "") -> None:
+        key = (source, (lemma or "").lower(), reason)
+        if key in seen:
+            return
+        seen.add(key)
+        rows.append({
+            "source": source,
+            "lemma": _clean_text(lemma),
+            "reason": reason,
+            "detail": _clean_text(detail),
+        })
+
+    raw_items: list = []
+    if isinstance(llm_items, dict):
+        raw_items = list(llm_items.get("pairs") or []) + list(
+            llm_items.get("regionalisms") or []
+        )
+    elif llm_items:
+        raw_items = list(llm_items)
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        lemma = (
+            item.get("lemma") or item.get("lemma_a") or item.get("lemma_b") or ""
+        )
+        review = _clean_text(item.get("region_review"))
+        if review:
+            _add("llm", str(lemma), "спорный матч: требует проверки региона", review)
+        kind = (item.get("kind") or "").strip()
+        if kind == "other":
+            _add("llm", str(lemma), "LLM отклонил (kind=other)")
+        elif kind == "lexical_pair" and (
+            not _clean_text(item.get("lemma_a"))
+            or not _clean_text(item.get("lemma_b"))
+        ):
+            _add("llm", str(lemma), "неполная пара (одна сторона пуста)")
+
+    for key in ("shared_vocabulary", "exact_matches",
+                "unique_a_sample", "unique_b_sample"):
+        for item in compare_res.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            lemma = item.get("lemma")
+            if lemma and _BROKEN_TOKEN_RE.search(str(lemma)):
+                _add(key, str(lemma), "битый токен: управляющий символ/ZWSP")
+    return rows
+
+
 def _comparison_vocabulary_rows(compare_res: dict) -> list[dict]:
     """Строки листа «Общая и уникальная лексика»: shared_vocabulary + сэмплы.
 
@@ -506,7 +571,8 @@ def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
     3) «Орфография» — детерминированные пары ß<->ss (вне LLM);
     4) «Регионализмы» — без дублей: LLM + опциональный словарный слой БД;
     5) «Общая и уникальная лексика» — без безбуквенного шума;
-    6) «Общие термины (EXACT_MATCH)» — одинаковые леммы обоих документов.
+    6) «Общие термины (EXACT_MATCH)» — одинаковые леммы обоих документов;
+    7) «QA_Rejects» — отбракованные/спорные элементы с причиной (T7).
 
     llm_items может быть списком элементов (kind lexical_pair/regional_word)
     либо словарём {"pairs": [...], "regionalisms": [...]}.
@@ -545,5 +611,10 @@ def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
             _comparison_exact_rows(compare_res),
             columns=_COMPARE_EXACT_COLUMNS,
         ).to_excel(writer, sheet_name="Общие термины (EXACT_MATCH)", index=False)
+
+        pd.DataFrame(
+            _comparison_qa_reject_rows(compare_res, llm_items),
+            columns=_COMPARE_QA_COLUMNS,
+        ).to_excel(writer, sheet_name="QA_Rejects", index=False)
 
     return buffer.getvalue()

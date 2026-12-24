@@ -337,6 +337,7 @@ def test_export_comparison_xlsx_structure_matches_ui():
     assert wb.sheetnames == [
         "Сводка", "Найденные пары", "Орфография", "Регионализмы",
         "Общая и уникальная лексика", "Общие термины (EXACT_MATCH)",
+        "QA_Rejects",
     ]
 
     def _rows(sheet: str):
@@ -619,3 +620,33 @@ def test_regionalism_counter_excludes_departmental_layer():
     }
     assert layers["Häufigkeitszahl"] == "departmental_term"
     assert layers["Marille"] == "lexical_regionalism"
+
+
+def test_export_qa_rejects_sheet():
+    """T7: лист QA_Rejects ловит спорные матчи, kind=other и битые токены."""
+    from openpyxl import load_workbook
+
+    res = {"shared_vocabulary": [
+        {"lemma": "Ver\u200bfassung", "freq_a": 1, "freq_b": 1},
+    ]}
+    llm_items = [
+        {"side": "B", "lemma": "BetmG", "kind": "regional_word",
+         "meaning": "Betäubungsmittelgesetz",
+         "region_review": "требует проверки региона: регион CH"},
+        {"lemma_a": "Velo", "lemma_b": "", "kind": "other"},
+    ]
+    data = export_comparison_xlsx(res, llm_items=llm_items)
+    wb = load_workbook(io.BytesIO(data))
+    assert "QA_Rejects" in wb.sheetnames
+    rows = list(wb["QA_Rejects"].iter_rows(values_only=True))
+    headers = list(rows[0])
+    assert headers == ["source", "lemma", "reason", "detail"]
+    reasons = " | ".join(str(r[headers.index("reason")]) for r in rows[1:])
+    assert "проверки региона" in reasons
+    assert "kind=other" in reasons
+    assert "битый токен" in reasons
+    # Битый токен НЕ попал в чистый лист «Общая и уникальная лексика»
+    vocab = list(wb["Общая и уникальная лексика"].iter_rows(values_only=True))
+    vheaders = list(vocab[0])
+    lemmas = {r[vheaders.index("lemma")] for r in vocab[1:]}
+    assert "Ver\u200bfassung" not in lemmas
