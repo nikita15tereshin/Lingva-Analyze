@@ -6,7 +6,9 @@ import sys
 import uuid
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
@@ -23,8 +25,22 @@ from src.db.crud import (
 from src.db.models import QueryParameter
 from src.query import engine as query_engine
 from src.query.defaults import seed_defaults
+from src.api.v1 import router as v1_router
 
 app = FastAPI(title="Lingva-Analyze API")
+
+# CORS для dev-SPA (Vite): продовый контур отдаёт статику с того же origin,
+# но локальная разработка ходит напрямую на :8000 при необходимости.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Новый SPA-контур: /api/v1/* (legacy-руты в корне остаются рабочими).
+app.include_router(v1_router)
 
 VALID_COUNTRIES = {"DE", "AT", "CH"}
 os.makedirs("data/raw", exist_ok=True)
@@ -509,6 +525,55 @@ async def document_llm_analysis_endpoint(doc_id: int):
         raise HTTPException(400, str(e))
     finally:
         db.close()
+
+
+# ------------------------------------------------------------------ SPA (Vue 3 + Vite)
+
+# Каталог production-сборки фронтенда. Раздача SPA включается только если
+# frontend/dist реально существует (в тестах и без сборки API работает как раньше).
+FRONTEND_DIST_DIR = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "../../frontend/dist")
+)
+
+# Сегменты путей, которые SPA-fallback не перехватывает: API (/api, /api/v1),
+# служебные (/docs, /openapi.json) и legacy-руты в корне (пока остаются рабочими).
+_SPA_BLOCKED_SEGMENTS = {
+    "api", "upload", "status", "index", "frequency", "parameters", "run",
+    "statistics", "semantic-shifts", "pending", "disambiguate", "export",
+    "dictionary", "llm", "docs", "redoc", "openapi.json",
+}
+
+
+def _register_spa_routes() -> None:
+    """Подключает статику dist и SPA-fallback для клиентских маршрутов."""
+    assets_dir = os.path.join(FRONTEND_DIST_DIR, "assets")
+    if os.path.isdir(assets_dir):
+        app.mount(
+            "/assets",
+            StaticFiles(directory=assets_dir),
+            name="spa-assets",
+        )
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def spa_fallback(full_path: str):
+        first_segment = (full_path or "").split("/")[0]
+        if first_segment in _SPA_BLOCKED_SEGMENTS:
+            raise HTTPException(404, "Not Found")
+        target = os.path.abspath(os.path.join(FRONTEND_DIST_DIR, full_path))
+        if (
+            target != FRONTEND_DIST_DIR
+            and target.startswith(FRONTEND_DIST_DIR + os.sep)
+            and os.path.isfile(target)
+        ):
+            return FileResponse(target)
+        index_file = os.path.join(FRONTEND_DIST_DIR, "index.html")
+        if not os.path.isfile(index_file):
+            raise HTTPException(404, "Not Found")
+        return FileResponse(index_file)
+
+
+if os.path.isdir(FRONTEND_DIST_DIR):
+    _register_spa_routes()
 
 
 if __name__ == "__main__":

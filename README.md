@@ -18,21 +18,24 @@ Lingva-Analyze — сервис сравнительного анализа ре
 
 **Количественный и качественный вывод.** По каждому параметру: сводная pivot-таблица (страна x документ x число попаданий) и список хитов с полным предложением и подсветкой найденного слова. Экспорт: CSV по параметру, общий CSV и XLSX-книга (лист статистики + лист всех вхождений) для дальнейшей работы.
 
-**LLM-слой.** Качественный разбор (структура документа, тональность, угрозы, метафоры) и дисамбигуация P7. Провайдер и ключ настраиваются на отдельной вкладке UI: выбор из списка (TokenRouter, OpenAI, Anthropic, DeepSeek, Groq, OpenRouter, локальная Ollama, Custom), ввод ключа со скрытием символов. Ключ хранится на сервере, во фронтенд возвращается только маска. Тот же слой обслуживает сравнение документов (Discovery → Grounding → Verification, `temperature=0.0`).
+**LLM-слой.** Качественный разбор (структура документа, тональность, угрозы, метафоры) и дисамбигуация P7. Провайдер и ключ настраиваются в разделе «Настройки» SPA (или на legacy-вкладке Streamlit): выбор из списка (TokenRouter, OpenAI, Anthropic, DeepSeek, Groq, OpenRouter, локальная Ollama, Custom), ввод ключа со скрытием символов. Ключ хранится на сервере, во фронтенд возвращается только маска. Тот же слой обслуживает сравнение документов (Discovery → Grounding → Verification, `temperature=0.0`).
 
 ## Технологический стек
 
-* **Backend:** FastAPI, Python 3.11+, Streamlit (админ-панель).
+* **Backend:** FastAPI, Python 3.11+; раздача SPA-сборки (`StaticFiles` + SPA-fallback на `index.html`).
+* **Frontend (SPA):** Vue 3, Vite, TypeScript, Tailwind CSS v4, vue-router, Pinia, axios, ECharts (`vue-echarts`), `splitpanes`, `diff-match-patch`, `@tanstack/vue-table`, `vue-sonner`, `lucide-vue-next`.
 * **База данных:** PostgreSQL, SQLAlchemy, Alembic (миграции).
 * **NLP/ML:** spaCy (включая spaCy-векторы для дисамбигуации P7), OpenAI-совместимый API. Векторный скоринг `bge-m3` / `sentence-transformers` не используется.
 * **Парсинг:** PyMuPDF, python-docx, BeautifulSoup, Playwright/Camoufox.
 * **Экспорт:** pandas, XlsxWriter.
+* **Streamlit:** `src/ui/app.py` — legacy-интерфейс; в ветке `feat/vue-vite-ui` оставлен как fallback до финальной ручной проверки SPA в браузере.
 
 ## Структура проекта
 
 ```
-src/api/           FastAPI-сервер (загрузка, индексация, параметры, экспорт, словари, LLM-настройки)
-src/ui/            Streamlit-интерфейс (Сравнение, Документы, Матрица, Словари и LLM)
+src/api/           FastAPI: /api/v1 (SPA), legacy-руты в корне, кэш сравнений (cache.py), раздача frontend/dist
+src/ui/            Streamlit-интерфейс (legacy-fallback на время приёмки SPA)
+frontend/          Vue 3 + Vite SPA (views: Documents, Compare, Dashboard, Matrix, Dictionaries, Settings)
 src/nlp/           Обработка текста spaCy, построение индекса
 src/parser/        Извлечение текста и таблиц из txt/pdf/docx
 src/db/            Модели, CRUD, миграции Alembic, сид словарей
@@ -74,13 +77,29 @@ alembic upgrade head          # схема, включая semantic_shifts и с
 
 ```bash
 python src/db/seed_dictionary.py   # стартовые австрицизмы/гельветизмы
-curl -X POST http://localhost:8000/parameters/seed   # пресеты P1-P9, STAT-YEARS, FREQ-1-5
+curl -X POST http://localhost:8000/api/v1/parameters/seed   # пресеты P1-P9, STAT-YEARS, FREQ-1-5
 ```
+Legacy-рут `POST /parameters/seed` также продолжает работать.
 
 **5. Запуск компонентов**
 
-* **API:** `uvicorn src.api.main:app --reload`
-* **UI:** `streamlit run src/ui/app.py`
+*Режим разработки (SPA + hot reload):*
+
+```bash
+uvicorn src.api.main:app --reload          # API на :8000
+cd frontend && npm install && npm run dev  # SPA на http://localhost:5173, proxy '/api' -> :8000
+```
+
+*Режим сборки (единый сервер):*
+
+```bash
+cd frontend && npm install && npm run build   # -> frontend/dist
+uvicorn src.api.main:app                       # http://localhost:8000 отдаёт SPA + API
+```
+
+FastAPI автоматически подключает раздачу `frontend/dist` (статика + SPA-fallback на `index.html` для клиентских маршрутов), если каталог сборки существует; `/api*` и legacy-пути fallback не перехватывает. Если сборки нет — API работает как раньше, SPA-маршруты не регистрируются.
+
+*Streamlit (legacy-fallback в ветке до финальной проверки SPA):* `streamlit run src/ui/app.py`
 
 ## Evaluation (DE ↔ AT)
 
@@ -113,21 +132,37 @@ curl -X POST http://localhost:8000/parameters/seed   # пресеты P1-P9, STA
 ./venv/bin/python scripts/eval_discovery.py --skip-datasets --live-docs 8 9 --json-out docs/eval_discovery_v5_de_at.json
 ```
 
+## Веб-интерфейс (Vue 3 + Vite SPA, `/api/v1`)
+
+SPA работает только через `/api/v1/*`; legacy-руты в корне (`/upload`, `/export/*`, `/dictionary/*` и т.п.) SPA не использует и они остаются рабочими для старых клиентов.
+
+* **Documents** (`/`) — реестр (`display_name = title or filename`), drag-and-drop загрузка PDF/DOCX/TXT с поллингом `/api/v1/status/{task_id}`, правка метаданных (`PATCH`, 409 на занятый `external_code`), удаление, KWIC-панель (`/api/v1/documents/{id}/kwic`).
+* **Compare** (`/compare`) — выбор A/B, опциональный LLM-контур и лимит терминов; `Splitpanes` с контекстами A/B и панелью находок (3 вкладки: Пары A↔B, Орфография ß↔ss, Регионализмы), подсветка через `highlightSegments`/`diff-match-patch` (без `v-html`), сохранение в словарь с гейтом `REGION_REVIEW_FLAG`.
+  * `POST /api/v1/compare` кэширует результат под `run_id` (in-memory, TTL 30 мин, LRU 50); `GET /api/v1/compare/{run_id}/export.xlsx` строит XLSX из кэша без повторного LLM-вызова.
+* **Dashboard** (`/dashboard`) — KPI, счётчики словарей, ECharts-график попаданий по странам, сортируемая таблица документов (`@tanstack/vue-table`).
+* **Matrix P1–P9** (`/matrix`) — выбор/запуск параметра и всей матрицы (`POST /api/v1/run/{code}`), статистика (`GET /api/v1/statistics/{code}`), фасетные фильтры хитов, очередь P7 и `POST /api/v1/disambiguate/{code}`, создание своего параметра (`POST /api/v1/parameters`), экспорт CSV/XLSX (`/api/v1/export/*`).
+* **Dictionaries** (`/dictionaries`) — счётчики, поиск и ручное добавление регионализмов/лексических пар, вкладка semantic shifts.
+* **Settings** (`/settings`) — провайдер/модель/ключ LLM (`GET/POST /api/v1/llm/settings`, ключ возвращается только маской).
+
+Типы API перегенерируются из `/openapi.json`: `cd frontend && npm run gen:api`.
+
 ## Типовой рабочий процесс
 
-1. На вкладке «Документы» загрузить файлы, указать/поправить страну (DE/AT/CH) и метаданные, запустить индексацию.
-2. На вкладке «Сравнение» выбрать 2 документа и запустить сравнение: результат — 3 вкладки (пары A↔B, орфография, регионализмы); опционально включить LLM-контур (Discovery → Grounding → Verification) и сохранить подтверждённые находки в справочники БД.
-3. Выгрузить 5-листовой XLSX-отчёт сравнения (Сводка, Найденные пары, Орфография, Регионализмы, Общая и уникальная лексика).
-4. На вкладке «Матрица (P1–P9)» прогнать параметр и получить сводку по странам и контексты; для P7 заполнить справочник омонимов и запустить дисамбигуацию.
-5. На вкладке «Словари и LLM» настроить провайдера/ключ и обновить словари (sync → валидация → approve).
+1. «Документы»: загрузить файлы, указать/поправить страну (DE/AT/CH) и метаданные, дождаться индексации.
+2. «Сравнение»: выбрать 2 документа и запустить сравнение (опционально LLM-контур Discovery → Grounding → Verification); результат — 3 вкладки; сохранить подтверждённые находки в справочники БД и выгрузить 5-листовой XLSX-отчёт (Сводка, Найденные пары, Орфография, Регионализмы, Общая и уникальная лексика).
+3. «Матрица P1–P9»: прогнать параметр или всю матрицу, отфильтровать хиты, для P7 разобрать спорные через LLM, выгрузить CSV/XLSX.
+4. «Словари» и «Настройки»: вести регионализмы/пары/омонимы, задать провайдера и ключ LLM.
+5. Дашборд — сводка по корпусу, словарям и прогнанным параметрам.
 
 ## Статус и известные ограничения
 
 * Пункт 4.3 ТЗ (собственно сравнительный анализ) выполняется автором вне системы на основе экспортированных данных.
 * Список слов для P7 и часть пар для P8 заполняются вручную по мере пополнения матрицы параметров.
 * Селекторы парсеров словарей могут требовать подстройки под вёрстку сайтов; ошибки конкретного источника видны в таблице статуса обновления.
-* UI обращается к слоям БД и NLP напрямую, минуя REST API; вынос тяжёлых операций в фоновые задачи — план ближайших доработок.
-* REST `POST /api/compare` возвращает только кандидат-слой (`compare_documents`) без LLM-верификации и XLSX-отчёта сравнения — контур Discovery/Grounding/Verification и экспорт сравнения сейчас доступны только в UI.
+* SPA работает через `/api/v1/*`. Legacy Streamlit `src/ui/app.py` обращается к слоям БД/NLP напрямую и оставлен в ветке `feat/vue-vite-ui` как fallback до финальной ручной приёмки SPA в браузере (после неё UI можно удалить). Legacy-руты в корне (`src/api/main.py`) также сохранены для обратной совместимости.
+* `POST /api/compare` (legacy) по-прежнему возвращает только кандидат-слой `compare_documents`; полный контур Discovery/Grounding/Verification и экспорт сравнения доступны в `/api/v1/compare` + `/api/v1/compare/{run_id}/export.xlsx` (из кэша `run_id`).
+* Кэш сравнений `run_id` — in-memory процесса (TTL 30 мин, LRU 50): после рестарта или при нескольких воркерах результат нужно получить повторным `POST /api/v1/compare`.
+* Раздача SPA (`frontend/dist`) подключается FastAPI автоматически только при наличии каталога сборки; SPA-fallback не перехватывает `/api*` и legacy-пути.
 * `de_core_news_sm` не лемматизирует часть плюральных форм (`Spitäler`, `Stiegenhäuser`, `Erdäpfel` и т.п.): в `realistic` 4 пары уходят в `not_in_distinctive` и учитываются как плюральные FP; при необходимости — переход на `de_core_news_lg` через `SPACY_MODEL`.
 
 ## Тесты
@@ -135,3 +170,5 @@ curl -X POST http://localhost:8000/parameters/seed   # пресеты P1-P9, STA
 ```bash
 python -m pytest tests/ -q
 ```
+
+Проверка SPA-сборки (нужен Node.js): `cd frontend && npm run build`.

@@ -780,12 +780,16 @@ def compare_documents(
         "doc_a": {
             "id": doc_a.id,
             "filename": doc_a.filename,
+            "title": doc_a.title,
+            "display_name": doc_a.title or doc_a.filename,
             "country": doc_a.country,
             "external_code": doc_a.external_code,
         },
         "doc_b": {
             "id": doc_b.id,
             "filename": doc_b.filename,
+            "title": doc_b.title,
+            "display_name": doc_b.title or doc_b.filename,
             "country": doc_b.country,
             "external_code": doc_b.external_code,
         },

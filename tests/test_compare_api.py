@@ -11,6 +11,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from src.api import main as api_main
+from src.api import v1 as api_v1
+from src.api import cache as comparison_cache
 from src.db.crud import create_document, save_nlp_data_to_db
 from src.db.models import Base, DictionaryEntry, RegionalWord
 from src.query.compare import compare_documents
@@ -397,3 +399,113 @@ def test_api_compare_endpoint(db_session, monkeypatch):
 
     resp_404 = client.post("/api/compare", json={"doc_a_id": 999, "doc_b_id": doc_b.id})
     assert resp_404.status_code == 404
+
+
+# ------------------------------------------------------------------ /api/v1 (Этап 0)
+
+def test_v1_compare_caches_result_and_exports_xlsx(db_session, monkeypatch):
+    db, Session = db_session
+    doc_a, doc_b = _seed_two_docs(db)
+    monkeypatch.setattr(api_v1, "SessionLocal", Session)
+    comparison_cache.clear_comparisons()
+    client = TestClient(api_main.app)
+
+    resp = client.post("/api/v1/compare", json={
+        "doc_a_id": doc_a.id, "doc_b_id": doc_b.id,
+    })
+    assert resp.status_code == 200
+    body = resp.json()
+    run_id = body["run_id"]
+    assert body["compare"]["doc_a"]["display_name"] == "AT-01.pdf"
+    assert body["compare"]["doc_b"]["display_name"] == "CH-01.pdf"
+    assert body["llm_items"] is None
+
+    entry = comparison_cache.get_comparison(run_id)
+    assert entry is not None
+    assert entry.params_hash == body["params_hash"]
+
+    # Экспорт .xlsx строится из кэша без повторного compare/LLM.
+    xresp = client.get(f"/api/v1/compare/{run_id}/export.xlsx")
+    assert xresp.status_code == 200
+    assert xresp.content[:2] == b"PK"
+    assert "spreadsheetml" in xresp.headers["content-type"]
+
+    assert client.get("/api/v1/compare/unknown/export.xlsx").status_code == 404
+    assert client.post("/api/v1/compare", json={
+        "doc_a_id": 999, "doc_b_id": doc_b.id,
+    }).status_code == 404
+    comparison_cache.clear_comparisons()
+
+
+def test_comparison_cache_ttl_and_lru():
+    comparison_cache.clear_comparisons()
+    comparison_cache.put_comparison("a", {"n": 1}, None, "h", now=1000.0)
+    assert comparison_cache.get_comparison("a", now=1010.0) is not None
+    expired_at = 1000.0 + comparison_cache.COMPARISON_TTL_SECONDS + 1
+    assert comparison_cache.get_comparison("a", now=expired_at) is None
+
+    comparison_cache.clear_comparisons()
+    comparison_cache.put_comparison("x", {}, None, "h", max_entries=2, now=1.0)
+    comparison_cache.put_comparison("y", {}, None, "h", max_entries=2, now=1.0)
+    comparison_cache.get_comparison("x", now=1.0)  # x становится свежей (MRU)
+    comparison_cache.put_comparison("z", {}, None, "h", max_entries=2, now=1.0)
+    assert comparison_cache.get_comparison("x", now=1.0) is not None
+    assert comparison_cache.get_comparison("z", now=1.0) is not None
+    assert comparison_cache.get_comparison("y", now=1.0) is None
+    comparison_cache.clear_comparisons()
+
+
+def test_compare_params_hash_is_deterministic():
+    h1 = comparison_cache.compute_params_hash(1, 2, True, 120)
+    h2 = comparison_cache.compute_params_hash(1, 2, True, 120)
+    h3 = comparison_cache.compute_params_hash(1, 2, False, 120)
+    assert h1 == h2
+    assert h1 != h3
+
+
+def test_v1_compare_save_respects_region_gate(db_session, monkeypatch):
+    db, Session = db_session
+    doc_a, doc_b = _seed_two_docs(db)  # страны AT и CH
+    monkeypatch.setattr(api_v1, "SessionLocal", Session)
+    comparison_cache.clear_comparisons()
+    client = TestClient(api_main.app)
+
+    run_id = client.post("/api/v1/compare", json={
+        "doc_a_id": doc_a.id, "doc_b_id": doc_b.id,
+    }).json()["run_id"]
+
+    # Обычная пара A<->B сохраняется без гейта региона.
+    pair_resp = client.post("/api/v1/compare/save", json={
+        "run_id": run_id,
+        "items": [{
+            "lemma_a": "Marille", "lemma_b": "Billett", "kind": "lexical_pair",
+            "concept": "плод", "meaning": "плод", "confidence": 0.9,
+        }],
+    })
+    assert pair_resp.status_code == 200
+    assert pair_resp.json()["comparison_results"] == 1
+    assert pair_resp.json()["lexical_pairs"] == 1
+
+    # Регионализм с регионом, не совпадающим со страной документа стороны,
+    # не пишется в словарь без явного подтверждения.
+    flagged = {
+        "side": "B", "lemma": "Jänner", "lemma_a": "", "lemma_b": "Jänner",
+        "country": "AT", "kind": "regional_word", "meaning": "январь",
+        "confidence": 0.8,
+    }
+    blocked = client.post("/api/v1/compare/save", json={
+        "run_id": run_id, "items": [flagged],
+    })
+    assert blocked.status_code == 200
+    assert blocked.json()["regional_dictionary"] == 0
+
+    confirmed = client.post("/api/v1/compare/save", json={
+        "run_id": run_id, "items": [flagged], "region_confirmed": True,
+    })
+    assert confirmed.status_code == 200
+    assert confirmed.json()["regional_dictionary"] == 1
+
+    assert client.post("/api/v1/compare/save", json={
+        "run_id": "unknown", "items": [flagged],
+    }).status_code == 404
+    comparison_cache.clear_comparisons()

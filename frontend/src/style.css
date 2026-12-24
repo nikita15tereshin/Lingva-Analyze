@@ -1,0 +1,11 @@
+@import "tailwindcss";
+
+/* splitpanes: разделитель панелей в тон светлой теме */
+.splitpanes__splitter {
+  background-color: #e2e8f0;
+  position: relative;
+}
+
+.splitpanes__splitter:hover {
+  background-color: #94a3b8;
+}
