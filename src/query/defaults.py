@@ -92,7 +92,12 @@ DEFAULT_LEXICAL_PAIRS = [
     # В Австрии орган внутренней безопасности — Staatsschutz (DSN/LSE), а
     # «Verfassungsschutz» — общенемецкий термин: раньше AT-член пары совпадал с
     # DE-словом и glossary.py ошибочно помечал Verfassungsschutz как австрицизм.
-    ("Ведомство безопасности", "Verfassungsschutz", "Staatsschutz", "fedpol"),
+    # В Швейцарии аналог — Nachrichtendienst des Bundes (NDB); fedpol — это
+    # федеральное полицейское ведомство (Bundesamt für Polizei), а не аналог
+    # Verfassungsschutz, поэтому ложную привязку fedpol -> Verfassungsschutz
+    # заменили корректным термином.
+    ("Ведомство безопасности", "Verfassungsschutz", "Staatsschutz",
+     "Nachrichtendienst des Bundes"),
     ("Железная дорога", "Bahn", "ÖBB", "SBB"),
     ("Пиво низовой бродящий", "Pils", "Bier", "Bier"),
 ]
@@ -175,6 +180,7 @@ def seed_defaults(db: Session) -> dict:
     for concept, de_w, at_w, ch_w in DEFAULT_LEXICAL_PAIRS:
         exists = db.query(LexicalPair).filter(LexicalPair.concept == concept).first()
         if exists:
+            changed = False
             if _pair_is_degenerate(exists) and (
                 exists.de_word != de_w
                 or exists.at_word != at_w
@@ -184,6 +190,16 @@ def seed_defaults(db: Session) -> dict:
                 exists.de_word = de_w
                 exists.at_word = at_w
                 exists.ch_word = ch_w
+                changed = True
+            elif (
+                (exists.ch_word or "").strip().lower() == "fedpol"
+                and (ch_w or "").strip().lower() != "fedpol"
+            ):
+                # Историческая ложная привязка: fedpol не является аналогом
+                # Verfassungsschutz (в CH это Nachrichtendienst des Bundes).
+                exists.ch_word = ch_w
+                changed = True
+            if changed:
                 repaired_pairs += 1
             continue
         db.add(LexicalPair(concept=concept, de_word=de_w, at_word=at_w, ch_word=ch_w))

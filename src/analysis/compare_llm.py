@@ -128,13 +128,8 @@ def build_candidate_payload(res: dict, max_per_side: int = 10) -> list[dict]:
                     payload.append(list_b[i])
         return payload
 
-    for item in sem.get("orthographic") or []:
-        payload.append({
-            "lemma_a": _clean_term(item.get("word_a", "")),
-            "lemma_b": _clean_term(item.get("word_b", "")),
-            "flag": "ORTHOGRAPHIC",
-            "cos": item.get("cos"),
-        })
+    # Орфографические пары ß<->ss считаются детерминированно в compare.py
+    # и НЕ отправляются в очередь LLM (это не регионализмы и не семантика).
 
     for item in sem.get("llm_pool") or []:
         if item.get("kind") == "vector_pair":
@@ -301,3 +296,434 @@ def save_verified_compare_items(
 
     db.commit()
     return saved
+
+
+# --- Двухшаговый LLM-контур: Discovery (шаг A) + Grounding/Verification (шаг B) ---
+
+# relation_type для пар: лексический эквивалент или функциональный аналог.
+_DISCOVERY_RELATION_TYPES = ("lexical_equivalent", "functional_equivalent")
+# Батч верификации: 15-20 элементов на один LLM-вызов.
+_VERIFY_BATCH_SIZE = 15
+
+
+def _is_discovery_term(value: str | None) -> bool:
+    """Годный термин для Discovery: есть буквы, длина >= 2 (не шум)."""
+    cleaned = _clean_term(value or "")
+    return bool(cleaned) and any(ch.isalpha() for ch in cleaned) and len(cleaned) >= 2
+
+
+def build_discovery_payload(res: dict, max_terms_per_side: int | None = None) -> dict:
+    """Payload шага Discovery: два очищенных списка дистинктивных терминов.
+
+    Берёт semantic_candidates.distinctive_a / distinctive_b (отбор в
+    src/query/compare.py), при их отсутствии — уникальные сэмплы. Никакого
+    эмбеддера/bge-m3 здесь не требуется.
+    """
+    sem = res.get("semantic_candidates") or {}
+
+    def _collect(key: str, sample_key: str) -> list[str]:
+        terms: list[str] = []
+        for item in sem.get(key) or []:
+            if isinstance(item, dict):
+                lemma = _clean_term(item.get("lemma") or "")
+                if _is_discovery_term(lemma) and lemma not in terms:
+                    terms.append(lemma)
+        if not terms:
+            for item in res.get(sample_key) or []:
+                if isinstance(item, dict):
+                    lemma = _clean_term(item.get("lemma") or "")
+                    if _is_discovery_term(lemma) and lemma not in terms:
+                        terms.append(lemma)
+        if max_terms_per_side and max_terms_per_side > 0:
+            terms = terms[:max_terms_per_side]
+        return terms
+
+    doc_a = res.get("doc_a") or {}
+    doc_b = res.get("doc_b") or {}
+    return {
+        "country_a": (doc_a.get("country") or "").strip().upper(),
+        "country_b": (doc_b.get("country") or "").strip().upper(),
+        "terms_a": _collect("distinctive_a", "unique_a_sample"),
+        "terms_b": _collect("distinctive_b", "unique_b_sample"),
+    }
+
+
+def _norm_relation_type(value: object) -> str:
+    rel = str(value or "").strip().lower()
+    if rel in _DISCOVERY_RELATION_TYPES:
+        return rel
+    if "functional" in rel or "функц" in rel:
+        return "functional_equivalent"
+    if "lexical" in rel or "лексич" in rel or "equival" in rel:
+        return "lexical_equivalent"
+    return "lexical_equivalent"
+
+
+def _normalize_discovery_result(parsed: dict) -> dict:
+    """Строгая нормализация ответа Discovery: pairs и regionalisms раздельно."""
+    pairs: list[dict] = []
+    regionalisms: list[dict] = []
+    if not isinstance(parsed, dict):
+        return {"pairs": [], "regionalisms": []}
+    for item in parsed.get("pairs") or []:
+        if not isinstance(item, dict):
+            continue
+        la = _clean_term(item.get("lemma_a") or "")
+        lb = _clean_term(item.get("lemma_b") or "")
+        if not la or not lb:
+            continue
+        try:
+            conf = float(item.get("confidence", 0.5))
+        except (TypeError, ValueError):
+            conf = 0.5
+        pairs.append({
+            "lemma_a": la,
+            "lemma_b": lb,
+            "relation_type": _norm_relation_type(item.get("relation_type")),
+            "concept": (item.get("concept") or f"{la} / {lb}").strip(),
+            "meaning": (item.get("meaning") or "").strip(),
+            "confidence": conf,
+            "comment": (item.get("comment") or "").strip(),
+            "kind": "lexical_pair",
+            "source": "llm_discovery",
+        })
+    for item in parsed.get("regionalisms") or []:
+        if not isinstance(item, dict):
+            continue
+        side = str(item.get("side") or "").strip().upper()
+        if side not in ("A", "B"):
+            continue
+        lemma = _clean_term(item.get("lemma") or "")
+        if not lemma:
+            continue
+        try:
+            conf = float(item.get("confidence", 0.5))
+        except (TypeError, ValueError):
+            conf = 0.5
+        regionalisms.append({
+            "side": side,
+            "lemma": lemma,
+            "country": str(item.get("country") or "").strip().upper(),
+            "meaning": (item.get("meaning") or "").strip(),
+            "confidence": conf,
+            "comment": (item.get("comment") or "").strip(),
+            "kind": "regional_word",
+            "source": "llm_discovery",
+            "lemma_a": lemma if side == "A" else "",
+            "lemma_b": lemma if side == "B" else "",
+        })
+    return {"pairs": pairs, "regionalisms": regionalisms}
+
+
+def _discovery_prompt(payload: dict) -> str:
+    lines = [
+        "Ты эксперт по немецкоязычным официально-деловым документам (DE, AT, CH).",
+        f"Документ A — страна {payload.get('country_a') or 'не указана'}, "
+        f"документ B — страна {payload.get('country_b') or 'не указана'}.",
+        "Ниже два очищенных списка дистинктивных терминов: terms_a (только A) и terms_b (только B).",
+        "",
+        "Задача A (pairs): найди эквиваленты между A и B. Правила:",
+        "- lemma_a строго из terms_a, lemma_b строго из terms_b (точное написание из списка);",
+        "- разрешены аббревиатуры и разные части речи (например, существительное и прилагательное);",
+        f"- relation_type строго из {list(_DISCOVERY_RELATION_TYPES)};",
+        "- поля: lemma_a, lemma_b, relation_type, concept, meaning, confidence (0..1), comment.",
+        "",
+        "Задача B (regionalisms): найди характерные региональные слова документа A и B, "
+        "не имеющие прямой пары во втором документе.",
+        "- side: 'A' или 'B'; lemma строго из списка соответствующей стороны;",
+        "- country: DE | AT | CH; meaning — немецкий эквивалент; confidence (0..1); comment.",
+        "",
+        "Верни ТОЛЬКО валидный JSON-объект без пояснений вида:",
+        '{"pairs": [...], "regionalisms": [...]}.',
+        "terms_a: " + json.dumps(payload.get("terms_a") or [], ensure_ascii=False),
+        "terms_b: " + json.dumps(payload.get("terms_b") or [], ensure_ascii=False),
+    ]
+    return "\n".join(lines)
+
+
+def discover_compare_candidates(payload: dict, llm_call=None) -> dict:
+    """Шаг A (Discovery): один LLM-вызов, строгий JSON pairs + regionalisms."""
+    payload = payload or {}
+    if not (payload.get("terms_a") or payload.get("terms_b")):
+        return {"pairs": [], "regionalisms": []}
+    caller = llm_call or complete_once
+    raw = caller(_discovery_prompt(payload))
+    parsed = _parse_json_response(raw)
+    return _normalize_discovery_result(parsed)
+
+
+def _index_lemma_map(index: dict | None) -> dict[str, str]:
+    return {(lemma or "").lower(): lemma for lemma in (index or {}) if lemma}
+
+
+def _ctx_for(contexts: dict | None, lemma: str) -> list[str]:
+    if not contexts:
+        return []
+    texts = contexts.get(lemma.lower()) or contexts.get(lemma) or []
+    return [text for text in texts if text][:2]
+
+
+def ground_discovered_items(
+    discovered: dict,
+    index_a: dict,
+    index_b: dict,
+    contexts_a: dict | None = None,
+    contexts_b: dict | None = None,
+) -> dict:
+    """Grounding: жёстко отсечь галлюцинации по реальным индексам БД.
+
+    Оставляются только lemma_a/lemma_b/lemma, реально присутствующие в индексе
+    соответствующего документа (case-insensitive матч к реальной лемме БД),
+    с подстановкой до 2 реальных предложений-контекстов.
+    """
+    map_a = _index_lemma_map(index_a)
+    map_b = _index_lemma_map(index_b)
+    grounded_pairs: list[dict] = []
+    grounded_regional: list[dict] = []
+    for item in (discovered or {}).get("pairs") or []:
+        if not isinstance(item, dict):
+            continue
+        real_a = map_a.get(_clean_term(item.get("lemma_a") or "").lower())
+        real_b = map_b.get(_clean_term(item.get("lemma_b") or "").lower())
+        if not real_a or not real_b:
+            continue
+        ctx_a = _ctx_for(contexts_a, real_a)
+        ctx_b = _ctx_for(contexts_b, real_b)
+        grounded_pairs.append({
+            **item,
+            "lemma_a": real_a,
+            "lemma_b": real_b,
+            "relation_type": _norm_relation_type(item.get("relation_type")),
+            "kind": "lexical_pair",
+            "context_a": " | ".join(ctx_a),
+            "context_b": " | ".join(ctx_b),
+        })
+    for item in (discovered or {}).get("regionalisms") or []:
+        if not isinstance(item, dict):
+            continue
+        side = str(item.get("side") or "").strip().upper()
+        if side not in ("A", "B"):
+            continue
+        real = (map_a if side == "A" else map_b).get(
+            _clean_term(item.get("lemma") or "").lower()
+        )
+        if not real:
+            continue
+        ctx = _ctx_for(contexts_a if side == "A" else contexts_b, real)
+        grounded_regional.append({
+            **item,
+            "side": side,
+            "lemma": real,
+            "lemma_a": real if side == "A" else "",
+            "lemma_b": real if side == "B" else "",
+            "kind": "regional_word",
+            "context": " | ".join(ctx),
+        })
+    return {"pairs": grounded_pairs, "regionalisms": grounded_regional}
+
+
+def fetch_contexts_for_lemmas(
+    db: Session, doc_id: int, lemmas: list[str], max_contexts: int = 2,
+) -> dict[str, list[str]]:
+    """Реальные предложения-контексты из БД по леммам документа (батчами)."""
+    from src.db.models import LexicalIndex, Sentence, Token
+
+    result: dict[str, list[str]] = {}
+    unique = [lemma for lemma in dict.fromkeys(lemmas or []) if lemma]
+    batch = 500
+    for start in range(0, len(unique), batch):
+        chunk = unique[start:start + batch]
+        rows = (
+            db.query(
+                Token.lemma,
+                Sentence.sentence_number,
+                LexicalIndex.position,
+                Sentence.text,
+            )
+            .join(LexicalIndex, LexicalIndex.token_id == Token.id)
+            .join(Sentence, LexicalIndex.sentence_id == Sentence.id)
+            .filter(Sentence.document_id == doc_id, Token.lemma.in_(chunk))
+            .order_by(Token.lemma, Sentence.sentence_number, LexicalIndex.position)
+            .all()
+        )
+        for lemma, _sent_num, _pos, text in rows:
+            key = (lemma or "").lower()
+            bucket = result.setdefault(key, [])
+            cleaned = (text or "").strip()
+            if cleaned and cleaned not in bucket and len(bucket) < max_contexts:
+                bucket.append(cleaned)
+    return result
+
+
+def ground_discovered_items_from_db(
+    db: Session,
+    discovered: dict,
+    index_a: dict,
+    index_b: dict,
+    doc_a_id: int,
+    doc_b_id: int,
+    max_contexts: int = 2,
+) -> dict:
+    """Grounding с подгрузкой реальных контекстов из БД (по 2 предложения)."""
+    map_a = _index_lemma_map(index_a)
+    map_b = _index_lemma_map(index_b)
+    needed_a: list[str] = []
+    needed_b: list[str] = []
+
+    def _add(bucket: list[str], lemma: str | None) -> None:
+        if lemma and lemma not in bucket:
+            bucket.append(lemma)
+
+    for item in (discovered or {}).get("pairs") or []:
+        if not isinstance(item, dict):
+            continue
+        _add(needed_a, map_a.get(_clean_term(item.get("lemma_a") or "").lower()))
+        _add(needed_b, map_b.get(_clean_term(item.get("lemma_b") or "").lower()))
+    for item in (discovered or {}).get("regionalisms") or []:
+        if not isinstance(item, dict):
+            continue
+        side = str(item.get("side") or "").strip().upper()
+        lemma = _clean_term(item.get("lemma") or "").lower()
+        if side == "A":
+            _add(needed_a, map_a.get(lemma))
+        elif side == "B":
+            _add(needed_b, map_b.get(lemma))
+    contexts_a = fetch_contexts_for_lemmas(db, doc_a_id, needed_a, max_contexts)
+    contexts_b = fetch_contexts_for_lemmas(db, doc_b_id, needed_b, max_contexts)
+    return ground_discovered_items(
+        discovered, index_a, index_b, contexts_a, contexts_b,
+    )
+
+
+def _verification_prompt(batch: list[dict]) -> str:
+    lines = [
+        "Ты проверяешь кандидатов на лексическую эквивалентность и регионализмы "
+        "по немецкоязычным документам (DE, AT, CH).",
+        "Для каждого элемента даны реальные контексты из документов (до 2 предложений на сторону).",
+        "Подтверди эквивалентность/региональную принадлежность; сомнительные и ложные помечай verified=false.",
+        "Верни ТОЛЬКО JSON-объект без пояснений:",
+        '{"items": [{"id": int, "verified": bool, "confidence": float, "comment": str}]}',
+        "items: " + json.dumps(batch, ensure_ascii=False),
+    ]
+    return "\n".join(lines)
+
+
+def verify_grounded_items(
+    grounded: dict,
+    llm_call=None,
+    batch_size: int = _VERIFY_BATCH_SIZE,
+) -> dict:
+    """Шаг B (Verification): короткие LLM-вызовы батчами по 15-20 элементов.
+
+    Подтверждает эквивалентность/регион по реальным контекстам и отсеивает
+    ложные срабатывания (verified=false или отсутствие вердикта).
+    """
+    pairs = list((grounded or {}).get("pairs") or [])
+    regionalisms = list((grounded or {}).get("regionalisms") or [])
+    entries: list[dict] = []
+    for item in pairs:
+        entries.append({"id": len(entries), "type": "pair", "item": item})
+    for item in regionalisms:
+        entries.append({"id": len(entries), "type": "regionalism", "item": item})
+    if not entries:
+        return {"pairs": [], "regionalisms": []}
+    caller = llm_call or complete_once
+    batch_size = max(1, int(batch_size or _VERIFY_BATCH_SIZE))
+    verdicts: dict[int, dict] = {}
+    for start in range(0, len(entries), batch_size):
+        chunk = entries[start:start + batch_size]
+        batch = []
+        for entry in chunk:
+            item = entry["item"]
+            batch.append({
+                "id": entry["id"],
+                "type": entry["type"],
+                "lemma_a": item.get("lemma_a") or "",
+                "lemma_b": item.get("lemma_b") or "",
+                "lemma": item.get("lemma") or "",
+                "relation_type": item.get("relation_type") or "",
+                "country": item.get("country") or "",
+                "meaning": item.get("meaning") or "",
+                "context_a": item.get("context_a") or "",
+                "context_b": item.get("context_b") or "",
+                "context": item.get("context") or "",
+            })
+        raw = caller(_verification_prompt(batch))
+        parsed = _parse_json_response(raw)
+        items = parsed.get("items") if isinstance(parsed, dict) else None
+        if not isinstance(items, list):
+            continue
+        for verdict in items:
+            if not isinstance(verdict, dict):
+                continue
+            try:
+                vid = int(verdict.get("id"))
+            except (TypeError, ValueError):
+                continue
+            verdicts[vid] = verdict
+    verified_pairs: list[dict] = []
+    verified_regional: list[dict] = []
+    for entry in entries:
+        verdict = verdicts.get(entry["id"])
+        if not verdict or not bool(verdict.get("verified")):
+            continue
+        item = dict(entry["item"])
+        if verdict.get("confidence") is not None:
+            try:
+                item["confidence"] = float(verdict.get("confidence"))
+            except (TypeError, ValueError):
+                pass
+        if verdict.get("comment"):
+            item["comment"] = str(verdict.get("comment")).strip()
+        item["verified"] = True
+        if entry["type"] == "pair":
+            verified_pairs.append(item)
+        else:
+            verified_regional.append(item)
+    return {"pairs": verified_pairs, "regionalisms": verified_regional}
+
+
+def run_llm_compare(
+    res: dict,
+    db: Session | None = None,
+    llm_call=None,
+    batch_size: int = _VERIFY_BATCH_SIZE,
+    max_terms_per_side: int | None = None,
+) -> dict:
+    """Полный двухшаговый контур: Discovery -> Grounding -> Verification.
+
+    Не зависит от bge-m3/эмбеддера. Словарные находки БД (unique_*_regional)
+    остаются отдельным опциональным слоем и не блокируют LLM-поиск.
+    """
+    from src.db.crud import get_document_index_from_db
+
+    payload = build_discovery_payload(res, max_terms_per_side=max_terms_per_side)
+    discovered = discover_compare_candidates(payload, llm_call=llm_call)
+    doc_a = res.get("doc_a") or {}
+    doc_b = res.get("doc_b") or {}
+    doc_a_id = doc_a.get("id")
+    doc_b_id = doc_b.get("id")
+    index_a = (
+        get_document_index_from_db(db, doc_a_id)
+        if (db is not None and doc_a_id) else {}
+    )
+    index_b = (
+        get_document_index_from_db(db, doc_b_id)
+        if (db is not None and doc_b_id) else {}
+    )
+    if db is not None and doc_a_id and doc_b_id:
+        grounded = ground_discovered_items_from_db(
+            db, discovered, index_a, index_b, doc_a_id, doc_b_id,
+        )
+    else:
+        grounded = ground_discovered_items(discovered, index_a, index_b)
+    verified = verify_grounded_items(
+        grounded, llm_call=llm_call, batch_size=batch_size,
+    )
+    return {
+        "pairs": verified["pairs"],
+        "regionalisms": verified["regionalisms"],
+        "grounded": grounded,
+        "discovery": discovered,
+        "payload": payload,
+    }

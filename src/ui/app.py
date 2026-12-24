@@ -28,10 +28,10 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 from src.analysis import settings as llm_settings
 from src.analysis.compare_llm import (
     REGION_REVIEW_FLAG,
-    build_candidate_payload,
+    build_discovery_payload,
     region_review_reason,
+    run_llm_compare,
     save_verified_compare_items,
-    verify_compare_candidates,
 )
 from src.analysis.context import get_contexts_for_lemma
 from src.analysis.llm import analyze_document_qualitative
@@ -464,13 +464,14 @@ def _render_llm_controls(prev_res: dict | None) -> tuple[bool, int]:
         return False, 0
 
     if prev_res is None:
-        # Сравнения ещё не было: лимит задаётся заранее.
-        max_limit, default_limit = 50, 25
+        # Сравнения ещё не было: лимит терминов на сторону задаётся заранее.
+        max_limit, default_limit = 160, 50
     else:
-        candidates = build_candidate_payload(prev_res)
-        max_limit = min(50, len(candidates))
-        default_limit = min(25, max_limit)
-        if max_limit == 0:
+        discovery = build_discovery_payload(prev_res)
+        n_terms = max(len(discovery["terms_a"]), len(discovery["terms_b"]))
+        max_limit = max(1, min(160, n_terms))
+        default_limit = min(50, max_limit)
+        if n_terms == 0:
             col_lim.info("Кандидатов для LLM-проверки нет — сравнение только по словарю.")
             return True, 0
 
@@ -479,7 +480,7 @@ def _render_llm_controls(prev_res: dict | None) -> tuple[bool, int]:
         st.session_state.pop("compare_llm_limit", None)
     limit = int(
         col_lim.number_input(
-            "Лимит кандидатов на запрос",
+            "Лимит терминов на сторону",
             min_value=1,
             max_value=max_limit,
             value=default_limit,
@@ -515,13 +516,19 @@ def _run_comparison(
     llm_items = None
     llm_used = False
     if use_llm:
-        payload = build_candidate_payload(result)
-        if not payload:
+        discovery = build_discovery_payload(result, max_terms_per_side=limit or None)
+        if not discovery["terms_a"] and not discovery["terms_b"]:
             st.info("Кандидатов для LLM-проверки не найдено — результат только по словарю.")
         elif limit > 0:
-            with st.spinner("LLM проверяет кандидатов..."):
+            with st.spinner("LLM ищет и проверяет пары (Discovery + Verification)..."):
                 try:
-                    llm_items = verify_compare_candidates(payload, limit=int(limit))
+                    with SessionLocal() as db:
+                        outcome = run_llm_compare(
+                            result, db=db, max_terms_per_side=int(limit),
+                        )
+                    llm_items = list(outcome.get("pairs") or []) + list(
+                        outcome.get("regionalisms") or []
+                    )
                     llm_used = True
                 except Exception as exc:  # noqa: BLE001
                     st.error(f"LLM-проверка не выполнена: {exc}")
@@ -627,7 +634,7 @@ def _render_pool_candidates(res: dict) -> None:
     sem = res.get("semantic_candidates") or {}
     pool = sem.get("llm_pool") or []
     if not sem.get("embedder_available"):
-        st.caption("Эмбеддер недоступен: показан словарный разбор без векторных пар.")
+        st.caption("Показан опциональный словарный слой; LLM-пары ищутся контуром Discovery.")
     rows = []
     for item in pool:
         if not isinstance(item, dict):

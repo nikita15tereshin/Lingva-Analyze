@@ -6,7 +6,7 @@ from typing import Callable
 from sqlalchemy.orm import Session
 
 from src.analysis.compare import find_unique_lemmas
-from src.analysis.regional_synonyms import ALLOWED_POS, rank_semantic_candidates
+from src.analysis.regional_synonyms import ALLOWED_POS, normalize_ortho
 from src.db.crud import get_document_index_from_db
 from src.db.models import Document, LexicalIndex, Sentence, Token
 from src.dictionaries.glossary import load_approved_dictionary
@@ -34,11 +34,17 @@ _ZWSP = "\u200b"
 # отключает векторный скоринг (bge-m3 не загружается, CPU не греется).
 _EMBEDDER_ENV = "COMPARE_USE_EMBEDDER"
 _FALSY_ENV = {"0", "false", "no", "off"}
-# Мягкий потолок кандидатов на сторону для векторного скоринга (по убыванию freq).
+# Мягкий потолок кандидатов на сторону (по убыванию частоты/асимметрии).
 _MAX_UNIQUE_PER_SIDE = 400
 # Обрезка контекста промпта (символов) перед эмбеддингом: длинные контексты
 # кодируются в разы дольше, а на ранжирование почти не влияют.
 _CONTEXT_MAX_CHARS = 250
+# Дистинктивные термины для LLM-контура (топ-N на сторону, 150-180).
+_DISTINCTIVE_LIMIT_PER_SIDE = 160
+# Частотная асимметрия: относительная частота в документе >= 5x выше, чем в
+# другом, при абсолютной частоте >= 2 (плюс строго уникальные freq_other == 0).
+_ASYMMETRY_RATIO = 5.0
+_ASYMMETRY_MIN_FREQ = 2
 
 ProgressCallback = Callable[[str, int, int], None]
 
@@ -193,8 +199,38 @@ def _batch_contexts_for_lemmas(
     return result
 
 
-def _pick_semantic_pos(pos_tags: list[str]) -> str | None:
-    """POS для записи семантического пула; None — лемма в пул не попадает."""
+def _clean_lemma_token(lemma: str | None) -> str:
+    """Очистка леммы от ZWSP и краевой пунктуации (для проверки на шум)."""
+    return _DICT_MEANING_EDGE_RE.sub(
+        "", (lemma or "").replace(_ZWSP, "")
+    ).strip("-").strip()
+
+
+def _is_noise_lemma(lemma: str | None) -> bool:
+    """Шумовая лемма: пусто, без букв, одиночный символ/пунктуация/цифры.
+
+    Отбрасывает '%', '3', 'x', '.', '---' и т.п., но НЕ трогает реальные
+    аббревиатуры ('AIG', 'BKA', 'BFS', 'PKS', 'BetmG') — у них есть буквы
+    и длина >= 2.
+    """
+    cleaned = _clean_lemma_token(lemma)
+    if not cleaned:
+        return True
+    if not any(ch.isalpha() for ch in cleaned):
+        return True  # чистые цифры/символы: '3', '%', '.', '5,0'
+    if len(cleaned) == 1:
+        return True  # одиночные символы/буквы: 'x', 'X'
+    return False
+
+
+def _pick_semantic_pos(pos_tags: list[str], lemma: str | None = None) -> str | None:
+    """POS для записи семантического пула; None — лемма в пул не попадает.
+
+    Шумовые токены (без букв/одиночные символы) не получают NOUN/PROPN даже
+    если spaCy ошибочно разметил их как существительное/имя собственное.
+    """
+    if lemma is not None and _is_noise_lemma(lemma):
+        return None
     counts: dict[str, int] = {}
     for tag in pos_tags:
         if tag in _SEMANTIC_POOL_POS:
@@ -206,6 +242,152 @@ def _pick_semantic_pos(pos_tags: list[str]) -> str | None:
         # при омонимии (NOUN/PROPN и т.п.) берём самый частый POS, затем по алфавиту
         return min(allowed, key=lambda tag: (-counts[tag], tag))
     return _POS_FALLBACK
+
+
+def _load_doc_pos_map(db: Session, doc_id: int) -> dict[str, list[str]]:
+    """Части речи всех вхождений лемм документа: {lemma: [pos, ...]}."""
+    rows = (
+        db.query(Token.lemma, Token.pos)
+        .join(LexicalIndex, LexicalIndex.token_id == Token.id)
+        .join(Sentence, LexicalIndex.sentence_id == Sentence.id)
+        .filter(Sentence.document_id == doc_id)
+        .distinct()
+        .all()
+    )
+    pos_map: dict[str, list[str]] = {}
+    for lemma, pos in rows:
+        if lemma:
+            pos_map.setdefault(lemma, []).append(pos or _POS_FALLBACK)
+    return pos_map
+
+
+def select_distinctive_lemmas(
+    index_target: dict,
+    index_other: dict,
+    pos_by_lemma: dict[str, list[str]] | None = None,
+    limit: int = _DISTINCTIVE_LIMIT_PER_SIDE,
+    ratio: float = _ASYMMETRY_RATIO,
+    min_freq: int = _ASYMMETRY_MIN_FREQ,
+) -> list[dict]:
+    """Топ-N дистинктивных знаменательных лемм одной стороны.
+
+    Отбор без жёсткого N:0: включаются строго уникальные (freq_other == 0),
+    а также частотно-асимметричные леммы (относительная частота в документе
+    >= ratio раз выше, чем в другом, при freq >= min_freq). Ранжирование —
+    по относительной частоте (нормирует разный объём документов), затем по
+    абсолютной частоте и алфавиту. POS-маска совместимости (NOUN~ADJ) здесь
+    не применяется — только отсев шума и не-знаменательных частей речи.
+    """
+    total_target = max(1, sum(len(v or []) for v in (index_target or {}).values()))
+    total_other = max(1, sum(len(v or []) for v in (index_other or {}).values()))
+    rows: list[dict] = []
+    for lemma, occurrences in (index_target or {}).items():
+        if not lemma or _is_noise_lemma(lemma):
+            continue
+        if pos_by_lemma is not None:
+            if _pick_semantic_pos(pos_by_lemma.get(lemma) or [], lemma) is None:
+                continue
+        freq_t = len(occurrences or [])
+        freq_o = len((index_other or {}).get(lemma) or [])
+        rel_t = freq_t / total_target
+        rel_o = freq_o / total_other
+        if freq_o == 0:
+            distinctive = True
+        else:
+            distinctive = bool(freq_t >= min_freq and rel_t >= ratio * rel_o)
+        if not distinctive:
+            continue
+        rows.append({
+            "lemma": lemma,
+            "freq": freq_t,
+            "freq_other": freq_o,
+            "rel_freq": rel_t,
+            "rel_freq_other": rel_o,
+        })
+    rows.sort(key=lambda row: (
+        -row["rel_freq"], -row["freq"], row["lemma"].lower(),
+    ))
+    if limit and limit > 0:
+        return rows[:limit]
+    return rows
+
+
+def _build_distinctive_records(
+    db: Session,
+    doc_id: int,
+    selected: list[dict],
+    pos_map: dict[str, list[str]],
+    context_max_chars: int | None = None,
+) -> list[dict]:
+    """Обогатить отобранные дистинктивные леммы POS и 2 реальными контекстами."""
+    lemmas = [row["lemma"] for row in selected if row.get("lemma")]
+    contexts_map = (
+        _batch_contexts_for_lemmas(db, doc_id, lemmas, max_contexts=2)
+        if lemmas else {}
+    )
+    records: list[dict] = []
+    for row in selected:
+        lemma = row.get("lemma")
+        if not lemma or _is_noise_lemma(lemma):
+            continue
+        pos = _pick_semantic_pos(pos_map.get(lemma) or [], lemma)
+        if pos is None:
+            continue
+        entry = contexts_map.get(lemma) or {}
+        sentences = [
+            text.strip()
+            for text in (entry.get("contexts") or [])[:2]
+            if text and text.strip()
+        ]
+        context = " ".join(sentences) if sentences else lemma
+        records.append({
+            "lemma": lemma,
+            "pos": pos,
+            "freq": int(row.get("freq", 0)),
+            "freq_other": int(row.get("freq_other", 0)),
+            "rel_freq": round(float(row.get("rel_freq", 0.0)), 6),
+            "rel_freq_other": round(float(row.get("rel_freq_other", 0.0)), 6),
+            "contexts": sentences,
+            "context": _truncate_context(context, context_max_chars),
+        })
+    return records
+
+
+def _detect_orthographic_pairs(lemmas_a, lemmas_b) -> list[dict]:
+    """Детерминированные орфографические пары ß <-> ss (и умлаут-вариации).
+
+    Считаются в Python без LLM/эмбеддера и НЕ попадают в очередь LLM.
+    Если в документе B встречаются оба написания (например, 'groß' и 'gross'),
+    выбирается вариант, отличающийся от написания документа A.
+    """
+    norm_b: dict[str, list[str]] = {}
+    for word in sorted({w for w in (lemmas_b or []) if w and not _is_noise_lemma(w)}):
+        norm_b.setdefault(normalize_ortho(word), []).append(word)
+    pairs: list[dict] = []
+    seen: set[frozenset[str]] = set()
+    for word_a in sorted({w for w in (lemmas_a or []) if w and not _is_noise_lemma(w)}):
+        candidates = norm_b.get(normalize_ortho(word_a)) or []
+        word_b = next(
+            (w for w in candidates if w.lower() != word_a.lower()), None,
+        )
+        if not word_b:
+            continue
+        key = frozenset({word_a.lower(), word_b.lower()})
+        if key in seen:
+            continue
+        seen.add(key)
+        pairs.append({
+            "kind": "orthographic",
+            "word_a": word_a,
+            "word_b": word_b,
+            "confidence": "ORTHOGRAPHIC",
+            "cos": 1.0,
+            "margin": 0.0,
+            "mutual": True,
+            "source": "orthographic",
+        })
+    pairs.sort(key=lambda item: (item["word_a"].lower(), item["word_b"].lower()))
+    return pairs
 
 
 def _build_lemma_records_from_db(
@@ -221,10 +403,12 @@ def _build_lemma_records_from_db(
     )
     records: dict[str, dict] = {}
     for lemma in unique_lemmas:
+        if _is_noise_lemma(lemma):
+            continue
         entry = contexts_map.get(lemma) or {}
-        pos = _pick_semantic_pos(entry.get("pos") or [])
+        pos = _pick_semantic_pos(entry.get("pos") or [], lemma)
         if pos is None:
-            continue  # POS вне семантического пула (служебные части речи и т.п.)
+            continue  # POS вне семантического пула / шум
         positions = index_map.get(lemma) or []
         freq = max(1, len(positions))
         sentences = [
@@ -348,71 +532,66 @@ def _build_semantic_candidates(
     diff: dict,
     dict_lookup: dict[str, dict] | None = None,
     progress: ProgressCallback | None = None,
-    max_unique_per_side: int = _MAX_UNIQUE_PER_SIDE,
+    max_unique_per_side: int = _DISTINCTIVE_LIMIT_PER_SIDE,
     context_max_chars: int | None = _CONTEXT_MAX_CHARS,
 ) -> dict:
-    """Семантические кандидаты: словарные пары + векторный скоринг bge-m3.
+    """Кандидаты для LLM-контура БЕЗ зависимости от bge-m3.
 
-    Векторный скоринг ограничен мягким потолком max_unique_per_side лемм на
-    сторону (по убыванию частоты) и обрезкой контекста промпта до
-    context_max_chars символов — иначе на CPU он занимает десятки минут.
-    Словарный поиск (unique_a_regional / unique_b_regional) не затрагивается:
-    он идёт по полным спискам уникальных лемм.
+    1) детерминированные орфографические пары ß<->ss (в LLM не идут);
+    2) дистинктивные термины A и B (топ-N по частотной асимметрии) — вход
+       шага Discovery (см. src/analysis/compare_llm.py);
+    3) опциональный словарный слой БД (слово -> значение) в llm_pool,
+       не блокирующий LLM-поиск.
     """
-    total_unique = len(diff["unique_A"]) + len(diff["unique_B"])
-    empty = {
-        "total_unique": total_unique,
-        "llm_budget": 0,
-        "orthographic": [],
-        "llm_pool": [],
-        "deferred_pool": [],
-        "embedder_available": False,
-    }
     lookup = dict_lookup or {}
-    embedder = _get_optional_embedder()
-    if embedder is None:
-        deterministic = _deterministic_dictionary_pairs(
-            diff["unique_A"], diff["unique_B"], lookup,
-        )
-        return {**empty, "llm_pool": deterministic}
-
     _notify(progress, "semantic_prepare", 0, 1)
-    lemmas_a = _top_lemmas_by_freq(diff["unique_A"], index_a, max_unique_per_side)
-    lemmas_b = _top_lemmas_by_freq(diff["unique_B"], index_b, max_unique_per_side)
-    records_a = _build_lemma_records_from_db(
-        db, doc_a_id, lemmas_a, index_a, context_max_chars=context_max_chars,
+
+    orthographic = _detect_orthographic_pairs(set(index_a), set(index_b))
+    ortho_lemmas_a = {item["word_a"].lower() for item in orthographic}
+    ortho_lemmas_b = {item["word_b"].lower() for item in orthographic}
+
+    pos_map_a = _load_doc_pos_map(db, doc_a_id)
+    pos_map_b = _load_doc_pos_map(db, doc_b_id)
+
+    selected_a = select_distinctive_lemmas(
+        index_a, index_b, pos_by_lemma=pos_map_a, limit=max_unique_per_side,
     )
-    records_b = _build_lemma_records_from_db(
-        db, doc_b_id, lemmas_b, index_b, context_max_chars=context_max_chars,
+    selected_b = select_distinctive_lemmas(
+        index_b, index_a, pos_by_lemma=pos_map_b, limit=max_unique_per_side,
     )
+    # Орфографические пары исключаем из очереди LLM.
+    selected_a = [
+        row for row in selected_a if row["lemma"].lower() not in ortho_lemmas_a
+    ]
+    selected_b = [
+        row for row in selected_b if row["lemma"].lower() not in ortho_lemmas_b
+    ]
+
+    distinctive_a = _build_distinctive_records(
+        db, doc_a_id, selected_a, pos_map_a, context_max_chars,
+    )
+    distinctive_b = _build_distinctive_records(
+        db, doc_b_id, selected_b, pos_map_b, context_max_chars,
+    )
+    _notify(progress, "semantic_prepare", 1, 1)
+
+    records_a = {item["lemma"]: item for item in distinctive_a}
+    records_b = {item["lemma"]: item for item in distinctive_b}
     deterministic = _deterministic_dictionary_pairs(
         diff["unique_A"], diff["unique_B"], lookup, records_a, records_b,
     )
-    _notify(progress, "semantic_prepare", 1, 1)
-    ranked = rank_semantic_candidates(
-        embedder, records_a, records_b,
-        min_llm_items=30, llm_ratio=0.15, progress=progress,
-    )
-    if deterministic:
-        covered_pairs = {
-            _dictionary_pair_key(item.get("word_a"), item.get("word_b"))
-            for item in deterministic
-        }
-        ranked = {
-            **ranked,
-            "llm_pool": deterministic
-            + _drop_dictionary_pair_duplicates(ranked.get("llm_pool") or [], covered_pairs),
-            "deferred_pool": _drop_dictionary_pair_duplicates(
-                ranked.get("deferred_pool") or [], covered_pairs,
-            ),
-        }
     return {
-        **ranked,
-        # total_unique остаётся из ranked (число лемм, реально ушедших в скоринг):
-        # так метрика сравнима с зафиксированным e2e-baseline.
-        "candidates_unique": len(records_a) + len(records_b),
+        "total_unique": len(diff["unique_A"]) + len(diff["unique_B"]),
+        "llm_budget": 0,
+        "orthographic": orthographic,
+        "llm_pool": deterministic,
+        "deferred_pool": [],
+        "embedder_available": False,
+        "distinctive_a": distinctive_a,
+        "distinctive_b": distinctive_b,
         "candidate_cap_per_side": max_unique_per_side,
-        "embedder_available": True,
+        "candidates_unique": len(distinctive_a) + len(distinctive_b),
+        "total_unique_raw": len(diff["unique_A"]) + len(diff["unique_B"]),
     }
 
 
@@ -428,7 +607,10 @@ def _enrich_unique_lemmas(
     dict_lookup: dict[str, dict],
     max_contexts: int = 5,
 ) -> list[dict]:
-    matched = [lemma for lemma in unique_lemmas if dict_lookup.get(lemma.lower())]
+    matched = [
+        lemma for lemma in unique_lemmas
+        if not _is_noise_lemma(lemma) and dict_lookup.get(lemma.lower())
+    ]
     contexts_map = _batch_contexts_for_lemmas(
         db, doc_id, matched, max_contexts=max_contexts,
     )
@@ -460,6 +642,8 @@ def _sample_with_ctx(
     )
     selected: list[tuple[str, str]] = []
     for lem in ranked:
+        if _is_noise_lemma(lem):
+            continue
         w = re.sub(
             r"^[^A-Za-zÄÖÜäöüß-]+|[^A-Za-zÄÖÜäöüß-]+$",
             "",
@@ -503,7 +687,10 @@ def _collect_shared_vocabulary(
     лимит limit. Словоформы и POS берутся батчево без контекстов.
     """
     shared_lemmas = sorted(
-        (lemma for lemma in (set(index_a) & set(index_b)) if lemma),
+        (
+            lemma for lemma in (set(index_a) & set(index_b))
+            if lemma and not _is_noise_lemma(lemma)
+        ),
         key=lambda lem: (
             -(len(index_a.get(lem) or []) + len(index_b.get(lem) or [])),
             lem.lower(),
@@ -524,8 +711,8 @@ def _collect_shared_vocabulary(
         entry_a = info_a.get(lemma) or {}
         entry_b = info_b.get(lemma) or {}
         pos = (
-            _pick_semantic_pos(entry_a.get("pos") or [])
-            or _pick_semantic_pos(entry_b.get("pos") or [])
+            _pick_semantic_pos(entry_a.get("pos") or [], lemma)
+            or _pick_semantic_pos(entry_b.get("pos") or [], lemma)
         )
         if pos is None:
             continue  # POS вне семантического пула (служебные части речи и т.п.)
