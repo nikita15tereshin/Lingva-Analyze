@@ -1,0 +1,2828 @@
+{
+  "generated_at": "2026-12-24T11:56:53",
+  "git_commit": "4c6afe0",
+  "llm_mode": "on",
+  "llm_settings_file": null,
+  "verify_compare_candidates_called": true,
+  "limit": 5,
+  "pair_trace_summary": {
+    "synthetic": {
+      "OK": 4,
+      "mangled_spacy": 2,
+      "not_unique": 0,
+      "missing_from_pools": 0,
+      "wrong_semantic_pair": 0,
+      "deferred_by_budget": 9,
+      "dropped_in_payload": 0,
+      "cut_by_llm_limit": 14,
+      "llm_rejected_or_wrong_form": 0,
+      "llm_not_run": 0
+    },
+    "realistic": {
+      "OK": 2,
+      "mangled_spacy": 4,
+      "not_unique": 0,
+      "missing_from_pools": 0,
+      "wrong_semantic_pair": 5,
+      "deferred_by_budget": 3,
+      "dropped_in_payload": 0,
+      "cut_by_llm_limit": 1,
+      "llm_rejected_or_wrong_form": 0,
+      "llm_not_run": 0
+    }
+  },
+  "datasets": {
+    "synthetic": {
+      "dataset": "synthetic",
+      "dataset_version": "1.0",
+      "db_path": "/tmp/lingva_e2e_eval_w2susopp/eval_synthetic.db",
+      "git_commit": "4c6afe0",
+      "spacy_model": "de_core_news_sm",
+      "seeded_dictionary": {
+        "rows_total": 4,
+        "at_lemmas": [
+          "marillen",
+          "topfen"
+        ],
+        "ch_lemmas": [
+          "grüezi",
+          "velo"
+        ]
+      },
+      "seed_dictionary_check": {
+        "mismatches": []
+      },
+      "documents": {
+        "a": {
+          "id": 1,
+          "filename": "DE_synthetic.txt",
+          "country": "DE",
+          "unique_lemmas": 46
+        },
+        "b": {
+          "id": 2,
+          "filename": "AT_synthetic.txt",
+          "country": "AT",
+          "unique_lemmas": 46
+        }
+      },
+      "gold": {
+        "positives": 29,
+        "in_seed": 1,
+        "out_of_seed": 28,
+        "hard_negatives": 10
+      },
+      "meta": {
+        "embedder_available": true,
+        "max_per_side": 10,
+        "llm_limit": 5,
+        "llm_mode": "on",
+        "llm_settings_file": null
+      },
+      "pool_sizes": {
+        "total_unique": 92,
+        "llm_budget": 30,
+        "llm_pool": 30,
+        "orthographic": 0,
+        "deferred_pool": 40,
+        "payload": 30,
+        "payload_pairs": 30,
+        "payload_one_sided": 0
+      },
+      "candidate_recall": {
+        "llm_pool": {
+          "overall": {
+            "matched": 18,
+            "total": 29,
+            "recall": 0.6207
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 18,
+            "total": 28,
+            "recall": 0.6429
+          }
+        },
+        "deferred_pool": {
+          "overall": {
+            "matched": 14,
+            "total": 29,
+            "recall": 0.4828
+          },
+          "in_seed": {
+            "matched": 1,
+            "total": 1,
+            "recall": 1.0
+          },
+          "out_of_seed": {
+            "matched": 13,
+            "total": 28,
+            "recall": 0.4643
+          }
+        },
+        "payload": {
+          "overall": {
+            "matched": 18,
+            "total": 29,
+            "recall": 0.6207
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 18,
+            "total": 28,
+            "recall": 0.6429
+          }
+        }
+      },
+      "verification": {
+        "status": "ok",
+        "called": true,
+        "limit": 5,
+        "saved": {
+          "comparison_results": 5,
+          "lexical_pairs": 4,
+          "semantic_shifts": 0,
+          "regional_dictionary": 0
+        },
+        "items_total": 5,
+        "predicted_positives": 4,
+        "skipped_kind_other": 1,
+        "malformed_items": 0,
+        "tp": 4,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.1379,
+        "f1": 0.2424,
+        "matched_gold_pairs": [
+          "gehsteig & gehweg",
+          "januar & jänner",
+          "krankenhaus & spital",
+          "polizeiinspektion & polizeirevier"
+        ],
+        "db_rows_after_save": {
+          "comparison_results": 5,
+          "lexical_pairs": 4,
+          "semantic_shifts": 0,
+          "regional_dictionary": 4
+        }
+      },
+      "diagnostics": {
+        "prefix_only": [],
+        "half_match": [],
+        "hard_negatives_any_lemma_in_payload": [
+          "Haus / Wohnung",
+          "Auto / Fahrzeug",
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Schule / Universität",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Brief / Paket"
+        ],
+        "hard_negatives_as_pair_in_payload": [
+          "Haus / Wohnung",
+          "Auto / Fahrzeug",
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Schule / Universität",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Brief / Paket"
+        ],
+        "hard_negatives_as_pair_in_pool": [
+          "Haus / Wohnung",
+          "Auto / Fahrzeug",
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Schule / Universität",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Brief / Paket",
+          "Vertrag / Rechnung",
+          "Richter / Zeuge"
+        ],
+        "mangling": [
+          "AT 'Paradeiser' absent; spaCy tokens near prefix: [('Paradeiser', 'Paradeis')]",
+          "AT 'Palatschinken' absent; spaCy tokens near prefix: [('Palatschinken', 'Palatschink')]"
+        ]
+      },
+      "submitted_details": {
+        "limit": 5,
+        "payload_size": 30,
+        "submitted_size": 5,
+        "llm_status": "ok",
+        "submitted_gold_exact": 4,
+        "submitted_gold_exact_pairs": [
+          "Gehweg / Gehsteig",
+          "Januar / Jänner",
+          "Krankenhaus / Spital",
+          "Polizeirevier / Polizeiinspektion"
+        ],
+        "submitted_gold_via_mangled": 0,
+        "submitted_gold_via_mangled_pairs": [],
+        "tp": 4,
+        "verifier_recall_on_submitted_candidates": 1.0,
+        "verifier_recall_formula": "TP / submitted_gold_exact",
+        "candidates": [
+          {
+            "rank": 1,
+            "lemma_a": "Auto",
+            "lemma_b": "Fahrzeug",
+            "flag": "HIGH",
+            "cos": 0.9709,
+            "gold_exact": false,
+            "gold_via_mangled": false,
+            "gold_label": null,
+            "verdict": "rejected_other",
+            "llm_kind": "other",
+            "llm_lemma_a": "Auto",
+            "llm_lemma_b": "Fahrzeug",
+            "llm_items_referencing": 1
+          },
+          {
+            "rank": 2,
+            "lemma_a": "Januar",
+            "lemma_b": "Jänner",
+            "flag": "HIGH",
+            "cos": 0.9661,
+            "gold_exact": true,
+            "gold_via_mangled": false,
+            "gold_label": "Januar / Jänner",
+            "verdict": "TP",
+            "llm_kind": "lexical_pair",
+            "llm_lemma_a": "Januar",
+            "llm_lemma_b": "Jänner",
+            "llm_items_referencing": 1
+          },
+          {
+            "rank": 3,
+            "lemma_a": "Krankenhaus",
+            "lemma_b": "Spital",
+            "flag": "HIGH",
+            "cos": 0.9519,
+            "gold_exact": true,
+            "gold_via_mangled": false,
+            "gold_label": "Krankenhaus / Spital",
+            "verdict": "TP",
+            "llm_kind": "lexical_pair",
+            "llm_lemma_a": "Krankenhaus",
+            "llm_lemma_b": "Spital",
+            "llm_items_referencing": 1
+          },
+          {
+            "rank": 4,
+            "lemma_a": "Polizeirevier",
+            "lemma_b": "Polizeiinspektion",
+            "flag": "HIGH",
+            "cos": 0.9426,
+            "gold_exact": true,
+            "gold_via_mangled": false,
+            "gold_label": "Polizeirevier / Polizeiinspektion",
+            "verdict": "TP",
+            "llm_kind": "lexical_pair",
+            "llm_lemma_a": "Polizeirevier",
+            "llm_lemma_b": "Polizeiinspektion",
+            "llm_items_referencing": 1
+          },
+          {
+            "rank": 5,
+            "lemma_a": "Gehweg",
+            "lemma_b": "Gehsteig",
+            "flag": "HIGH",
+            "cos": 0.9394,
+            "gold_exact": true,
+            "gold_via_mangled": false,
+            "gold_label": "Gehweg / Gehsteig",
+            "verdict": "TP",
+            "llm_kind": "lexical_pair",
+            "llm_lemma_a": "Gehweg",
+            "llm_lemma_b": "Gehsteig",
+            "llm_items_referencing": 1
+          }
+        ]
+      },
+      "pair_trace": [
+        {
+          "index": 1,
+          "case_id": "P01",
+          "gold": {
+            "de_lemma": "Januar",
+            "at_lemma": "Jänner",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Januar",
+            "gold_form": null,
+            "actual_lemma": "Januar",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Jänner",
+            "gold_form": null,
+            "actual_lemma": "Jänner",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Jänner",
+              "cos": 0.9661,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Januar",
+              "cos": 0.9661,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 2,
+            "size": 30
+          },
+          "submitted": true,
+          "verified": "TP",
+          "primary_drop_reason": "OK",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 2,
+          "case_id": "P02",
+          "gold": {
+            "de_lemma": "Aprikose",
+            "at_lemma": "Marille",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Aprikose",
+            "gold_form": null,
+            "actual_lemma": "Aprikose",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Marille",
+            "gold_form": null,
+            "actual_lemma": "Marille",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Marille",
+              "cos": 0.8624,
+              "pool": "llm_pool",
+              "kind": "rare_probe"
+            },
+            "at_partner": {
+              "word": "Aprikose",
+              "cos": 0.8624,
+              "pool": "llm_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 26,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 3,
+          "case_id": "P03",
+          "gold": {
+            "de_lemma": "Tomate",
+            "at_lemma": "Paradeiser",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Tomate",
+            "gold_form": null,
+            "actual_lemma": "Tomate",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Paradeiser",
+            "gold_form": null,
+            "actual_lemma": "Paradeis",
+            "form_source": "word_form:expected=Paradeiser",
+            "matched_word_form": "Paradeiser"
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Paradeis",
+              "cos": 0.7702,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Tomate",
+              "cos": 0.7702,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "mangled_spacy",
+          "diagnostic_flags": [
+            "mangled_spacy"
+          ]
+        },
+        {
+          "index": 4,
+          "case_id": "P04",
+          "gold": {
+            "de_lemma": "Kartoffel",
+            "at_lemma": "Erdapfel",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Kartoffel",
+            "gold_form": null,
+            "actual_lemma": "Kartoffel",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Erdapfel",
+            "gold_form": null,
+            "actual_lemma": "Erdapfel",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Erdapfel",
+              "cos": 0.8745,
+              "pool": "llm_pool",
+              "kind": "rare_probe"
+            },
+            "at_partner": {
+              "word": "Kartoffel",
+              "cos": 0.8745,
+              "pool": "llm_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 24,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 5,
+          "case_id": "P05",
+          "gold": {
+            "de_lemma": "Tüte",
+            "at_lemma": "Sackerl",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Tüte",
+            "gold_form": null,
+            "actual_lemma": "Tüte",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Sackerl",
+            "gold_form": null,
+            "actual_lemma": "Sackerl",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Sackerl",
+              "cos": 0.8533,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Tüte",
+              "cos": 0.8533,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "deferred_by_budget",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 6,
+          "case_id": "P06",
+          "gold": {
+            "de_lemma": "Brötchen",
+            "at_lemma": "Semmel",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Brötchen",
+            "gold_form": null,
+            "actual_lemma": "Brötchen",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Semmel",
+            "gold_form": null,
+            "actual_lemma": "Semmel",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Semmel",
+              "cos": 0.8678,
+              "pool": "llm_pool",
+              "kind": "rare_probe"
+            },
+            "at_partner": {
+              "word": "Brötchen",
+              "cos": 0.8678,
+              "pool": "llm_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 25,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 7,
+          "case_id": "P07",
+          "gold": {
+            "de_lemma": "Sahne",
+            "at_lemma": "Obers",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Sahne",
+            "gold_form": null,
+            "actual_lemma": "Sahne",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Obers",
+            "gold_form": null,
+            "actual_lemma": "Obers",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Obers",
+              "cos": 0.7939,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Sahne",
+              "cos": 0.7939,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "deferred_by_budget",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 8,
+          "case_id": "P08",
+          "gold": {
+            "de_lemma": "Quark",
+            "at_lemma": "Topfen",
+            "in_seed_dictionary": true
+          },
+          "de": {
+            "expected": "Quark",
+            "gold_form": null,
+            "actual_lemma": "Quark",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Topfen",
+            "gold_form": null,
+            "actual_lemma": "Topfen",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Topfen",
+              "cos": 0.7525,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Quark",
+              "cos": 0.7525,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "deferred_by_budget",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 9,
+          "case_id": "P09",
+          "gold": {
+            "de_lemma": "Krankenhaus",
+            "at_lemma": "Spital",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Krankenhaus",
+            "gold_form": null,
+            "actual_lemma": "Krankenhaus",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Spital",
+            "gold_form": null,
+            "actual_lemma": "Spital",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Spital",
+              "cos": 0.9519,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Krankenhaus",
+              "cos": 0.9519,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 3,
+            "size": 30
+          },
+          "submitted": true,
+          "verified": "TP",
+          "primary_drop_reason": "OK",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 10,
+          "case_id": "P10",
+          "gold": {
+            "de_lemma": "Abitur",
+            "at_lemma": "Matura",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Abitur",
+            "gold_form": null,
+            "actual_lemma": "Abitur",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Matura",
+            "gold_form": null,
+            "actual_lemma": "Matura",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Matura",
+              "cos": 0.9348,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Abitur",
+              "cos": 0.9348,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 6,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 11,
+          "case_id": "P11",
+          "gold": {
+            "de_lemma": "Treppenhaus",
+            "at_lemma": "Stiegenhaus",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Treppenhaus",
+            "gold_form": null,
+            "actual_lemma": "Treppenhaus",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Stiegenhaus",
+            "gold_form": null,
+            "actual_lemma": "Stiegenhaus",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Stiegenhaus",
+              "cos": 0.8765,
+              "pool": "llm_pool",
+              "kind": "rare_probe"
+            },
+            "at_partner": {
+              "word": "Treppenhaus",
+              "cos": 0.8765,
+              "pool": "llm_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 23,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 12,
+          "case_id": "P12",
+          "gold": {
+            "de_lemma": "Kühlschrank",
+            "at_lemma": "Eiskasten",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Kühlschrank",
+            "gold_form": null,
+            "actual_lemma": "Kühlschrank",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Eiskasten",
+            "gold_form": null,
+            "actual_lemma": "eiskasten",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "eiskasten",
+              "cos": 0.8812,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Kühlschrank",
+              "cos": 0.8812,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 22,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 13,
+          "case_id": "P13",
+          "gold": {
+            "de_lemma": "Gehweg",
+            "at_lemma": "Gehsteig",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Gehweg",
+            "gold_form": null,
+            "actual_lemma": "Gehweg",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Gehsteig",
+            "gold_form": null,
+            "actual_lemma": "Gehsteig",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Gehsteig",
+              "cos": 0.9394,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Gehweg",
+              "cos": 0.9394,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 5,
+            "size": 30
+          },
+          "submitted": true,
+          "verified": "TP",
+          "primary_drop_reason": "OK",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 14,
+          "case_id": "P14",
+          "gold": {
+            "de_lemma": "Metzger",
+            "at_lemma": "Fleischhauer",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Metzger",
+            "gold_form": null,
+            "actual_lemma": "Metzger",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Fleischhauer",
+            "gold_form": null,
+            "actual_lemma": "Fleischhauer",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Fleischhauer",
+              "cos": 0.8893,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Metzger",
+              "cos": 0.8893,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 18,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 15,
+          "case_id": "P15",
+          "gold": {
+            "de_lemma": "Schornsteinfeger",
+            "at_lemma": "Rauchfangkehrer",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Schornsteinfeger",
+            "gold_form": null,
+            "actual_lemma": "Schornsteinfeger",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Rauchfangkehrer",
+            "gold_form": null,
+            "actual_lemma": "Rauchfangkehrer",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Rauchfangkehrer",
+              "cos": 0.8514,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Schornsteinfeger",
+              "cos": 0.8514,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "deferred_by_budget",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 16,
+          "case_id": "P16",
+          "gold": {
+            "de_lemma": "Kissen",
+            "at_lemma": "Polster",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Kissen",
+            "gold_form": null,
+            "actual_lemma": "Kissen",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Polster",
+            "gold_form": null,
+            "actual_lemma": "Polster",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Polster",
+              "cos": 0.9139,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Kissen",
+              "cos": 0.9139,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 13,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 17,
+          "case_id": "P17",
+          "gold": {
+            "de_lemma": "Bundeswehr",
+            "at_lemma": "Bundesheer",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Bundeswehr",
+            "gold_form": null,
+            "actual_lemma": "Bundeswehr",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Bundesheer",
+            "gold_form": null,
+            "actual_lemma": "Bundesheer",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Bundesheer",
+              "cos": 0.927,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Bundeswehr",
+              "cos": 0.927,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 10,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 18,
+          "case_id": "P18",
+          "gold": {
+            "de_lemma": "Polizeirevier",
+            "at_lemma": "Polizeiinspektion",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Polizeirevier",
+            "gold_form": null,
+            "actual_lemma": "Polizeirevier",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Polizeiinspektion",
+            "gold_form": null,
+            "actual_lemma": "Polizeiinspektion",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Polizeiinspektion",
+              "cos": 0.9426,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Polizeirevier",
+              "cos": 0.9426,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 4,
+            "size": 30
+          },
+          "submitted": true,
+          "verified": "TP",
+          "primary_drop_reason": "OK",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 19,
+          "case_id": "P19",
+          "gold": {
+            "de_lemma": "Grundgesetz",
+            "at_lemma": "Bundesverfassung",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Grundgesetz",
+            "gold_form": null,
+            "actual_lemma": "Grundgesetz",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Bundesverfassung",
+            "gold_form": null,
+            "actual_lemma": "Bundesverfassung",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Bundesverfassung",
+              "cos": 0.9103,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Grundgesetz",
+              "cos": 0.9103,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 14,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 20,
+          "case_id": "P20",
+          "gold": {
+            "de_lemma": "Bundestag",
+            "at_lemma": "Nationalrat",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Bundestag",
+            "gold_form": null,
+            "actual_lemma": "Bundestag",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Nationalrat",
+            "gold_form": null,
+            "actual_lemma": "Nationalrat",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Nationalrat",
+              "cos": 0.8886,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Bundestag",
+              "cos": 0.8886,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 19,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 21,
+          "case_id": "P21",
+          "gold": {
+            "de_lemma": "Pfannkuchen",
+            "at_lemma": "Palatschinken",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Pfannkuchen",
+            "gold_form": null,
+            "actual_lemma": "Pfannkuchen",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Palatschinken",
+            "gold_form": null,
+            "actual_lemma": "Palatschink",
+            "form_source": "word_form:expected=Palatschinken",
+            "matched_word_form": "Palatschinken"
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Palatschink",
+              "cos": 0.8613,
+              "pool": "llm_pool",
+              "kind": "rare_probe"
+            },
+            "at_partner": {
+              "word": "Pfannkuchen",
+              "cos": 0.8613,
+              "pool": "llm_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 28,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "mangled_spacy",
+          "diagnostic_flags": [
+            "mangled_spacy"
+          ]
+        },
+        {
+          "index": 22,
+          "case_id": "P22",
+          "gold": {
+            "de_lemma": "Johannisbeere",
+            "at_lemma": "Ribisel",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Johannisbeere",
+            "gold_form": null,
+            "actual_lemma": "Johannisbeere",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Ribisel",
+            "gold_form": null,
+            "actual_lemma": "Ribisel",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Ribisel",
+              "cos": 0.7933,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Johannisbeere",
+              "cos": 0.7933,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "deferred_by_budget",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 23,
+          "case_id": "P23",
+          "gold": {
+            "de_lemma": "Blumenkohl",
+            "at_lemma": "Karfiol",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Blumenkohl",
+            "gold_form": null,
+            "actual_lemma": "Blumenkohl",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Karfiol",
+            "gold_form": null,
+            "actual_lemma": "Karfiol",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Karfiol",
+              "cos": 0.8594,
+              "pool": "llm_pool",
+              "kind": "rare_probe"
+            },
+            "at_partner": {
+              "word": "Blumenkohl",
+              "cos": 0.8594,
+              "pool": "llm_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 30,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 24,
+          "case_id": "P24",
+          "gold": {
+            "de_lemma": "Kasse",
+            "at_lemma": "Kassa",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Kasse",
+            "gold_form": null,
+            "actual_lemma": "Kasse",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Kassa",
+            "gold_form": null,
+            "actual_lemma": "Kassa",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Kassa",
+              "cos": 0.8545,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Kasse",
+              "cos": 0.8545,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "deferred_by_budget",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 25,
+          "case_id": "P25",
+          "gold": {
+            "de_lemma": "Tabakgeschäft",
+            "at_lemma": "Trafik",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Tabakgeschäft",
+            "gold_form": null,
+            "actual_lemma": "Tabakgeschäft",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Trafik",
+            "gold_form": null,
+            "actual_lemma": "Trafik",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Trafik",
+              "cos": 0.8377,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Tabakgeschäft",
+              "cos": 0.8377,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "deferred_by_budget",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 26,
+          "case_id": "P26",
+          "gold": {
+            "de_lemma": "Milchkaffee",
+            "at_lemma": "Melange",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Milchkaffee",
+            "gold_form": null,
+            "actual_lemma": "Milchkaffee",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Melange",
+            "gold_form": null,
+            "actual_lemma": "Melange",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Melange",
+              "cos": 0.8349,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Milchkaffee",
+              "cos": 0.8349,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "deferred_by_budget",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 27,
+          "case_id": "P27",
+          "gold": {
+            "de_lemma": "Nachlass",
+            "at_lemma": "Verlassenschaft",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Nachlass",
+            "gold_form": null,
+            "actual_lemma": "Nachlass",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Verlassenschaft",
+            "gold_form": null,
+            "actual_lemma": "Verlassenschaft",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Verlassenschaft",
+              "cos": 0.9179,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Nachlass",
+              "cos": 0.9179,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 12,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 28,
+          "case_id": "P28",
+          "gold": {
+            "de_lemma": "Tasse",
+            "at_lemma": "Häferl",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Tasse",
+            "gold_form": null,
+            "actual_lemma": "Tasse",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Häferl",
+            "gold_form": null,
+            "actual_lemma": "Häferl",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Häferl",
+              "cos": 0.7963,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Tasse",
+              "cos": 0.7963,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "deferred_by_budget",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 29,
+          "case_id": "P29",
+          "gold": {
+            "de_lemma": "Stuhl",
+            "at_lemma": "Sessel",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Stuhl",
+            "gold_form": null,
+            "actual_lemma": "Stuhl",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Sessel",
+            "gold_form": null,
+            "actual_lemma": "Sessel",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Sessel",
+              "cos": 0.929,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Stuhl",
+              "cos": 0.929,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 9,
+            "size": 30
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        }
+      ],
+      "pair_trace_summary": {
+        "OK": 4,
+        "mangled_spacy": 2,
+        "not_unique": 0,
+        "missing_from_pools": 0,
+        "wrong_semantic_pair": 0,
+        "deferred_by_budget": 9,
+        "dropped_in_payload": 0,
+        "cut_by_llm_limit": 14,
+        "llm_rejected_or_wrong_form": 0,
+        "llm_not_run": 0
+      },
+      "persistence": {
+        "db_path": "/tmp/lingva_e2e_eval_w2susopp/persistence_synthetic.db",
+        "items": 2,
+        "first_save": {
+          "comparison_results": 2,
+          "lexical_pairs": 1,
+          "semantic_shifts": 0,
+          "regional_dictionary": 1
+        },
+        "second_save": {
+          "comparison_results": 2,
+          "lexical_pairs": 0,
+          "semantic_shifts": 0,
+          "regional_dictionary": 0
+        },
+        "rows": {
+          "comparison_results": 4,
+          "lexical_pairs": 1,
+          "semantic_shifts": 0,
+          "regional_dictionary": 1
+        },
+        "append_only_comparison_results": true,
+        "append_only_expected_rows": 4,
+        "dictionaries_unchanged_on_repeat": true
+      },
+      "elapsed_sec": 15.48
+    },
+    "realistic": {
+      "dataset": "realistic",
+      "dataset_version": "1.1",
+      "db_path": "/tmp/lingva_e2e_eval_w2susopp/eval_realistic.db",
+      "git_commit": "4c6afe0",
+      "spacy_model": "de_core_news_sm",
+      "seeded_dictionary": {
+        "rows_total": 4,
+        "at_lemmas": [
+          "marillen",
+          "topfen"
+        ],
+        "ch_lemmas": [
+          "grüezi",
+          "velo"
+        ]
+      },
+      "seed_dictionary_check": {
+        "mismatches": []
+      },
+      "documents": {
+        "a": {
+          "id": 1,
+          "filename": "DE_bericht.txt",
+          "country": "DE",
+          "unique_lemmas": 130
+        },
+        "b": {
+          "id": 2,
+          "filename": "AT_bericht.txt",
+          "country": "AT",
+          "unique_lemmas": 114
+        }
+      },
+      "gold": {
+        "positives": 15,
+        "in_seed": 1,
+        "out_of_seed": 14,
+        "hard_negatives": 10
+      },
+      "meta": {
+        "embedder_available": true,
+        "max_per_side": 10,
+        "llm_limit": 5,
+        "llm_mode": "on",
+        "llm_settings_file": null
+      },
+      "pool_sizes": {
+        "total_unique": 210,
+        "llm_budget": 32,
+        "llm_pool": 32,
+        "orthographic": 0,
+        "deferred_pool": 153,
+        "payload": 32,
+        "payload_pairs": 32,
+        "payload_one_sided": 0
+      },
+      "candidate_recall": {
+        "llm_pool": {
+          "overall": {
+            "matched": 3,
+            "total": 15,
+            "recall": 0.2
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 3,
+            "total": 14,
+            "recall": 0.2143
+          }
+        },
+        "deferred_pool": {
+          "overall": {
+            "matched": 3,
+            "total": 15,
+            "recall": 0.2
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 3,
+            "total": 14,
+            "recall": 0.2143
+          }
+        },
+        "payload": {
+          "overall": {
+            "matched": 3,
+            "total": 15,
+            "recall": 0.2
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 3,
+            "total": 14,
+            "recall": 0.2143
+          }
+        }
+      },
+      "verification": {
+        "status": "ok",
+        "called": true,
+        "limit": 5,
+        "saved": {
+          "comparison_results": 5,
+          "lexical_pairs": 2,
+          "semantic_shifts": 0,
+          "regional_dictionary": 0
+        },
+        "items_total": 5,
+        "predicted_positives": 2,
+        "skipped_kind_other": 3,
+        "malformed_items": 0,
+        "tp": 2,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.1333,
+        "f1": 0.2353,
+        "matched_gold_pairs": [
+          "bundesheer & bundeswehr",
+          "polizeiinspektion & polizeirevier"
+        ],
+        "db_rows_after_save": {
+          "comparison_results": 5,
+          "lexical_pairs": 2,
+          "semantic_shifts": 0,
+          "regional_dictionary": 4
+        }
+      },
+      "diagnostics": {
+        "prefix_only": [],
+        "half_match": [],
+        "hard_negatives_any_lemma_in_payload": [
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Vertrag / Rechnung",
+          "Richter / Zeuge"
+        ],
+        "hard_negatives_as_pair_in_payload": [
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Richter / Zeuge"
+        ],
+        "hard_negatives_as_pair_in_pool": [
+          "Auto / Fahrzeug",
+          "Schule / Universität",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Vertrag / Rechnung",
+          "Richter / Zeuge"
+        ],
+        "mangling": [
+          "AT 'Spital' absent; spaCy tokens near prefix: []",
+          "DE 'Treppenhaus' absent; spaCy tokens near prefix: [('Treppenhäusern', 'Treppenhäuser')]",
+          "AT 'Stiegenhaus' absent; spaCy tokens near prefix: [('Stiegenhäusern', 'Stiegenhäuser')]",
+          "AT 'Erdapfel' absent; spaCy tokens near prefix: []",
+          "DE 'Gehweg' absent; spaCy tokens near prefix: [('Gehwege', 'Gehwege')]"
+        ]
+      },
+      "submitted_details": {
+        "limit": 5,
+        "payload_size": 32,
+        "submitted_size": 5,
+        "llm_status": "ok",
+        "submitted_gold_exact": 2,
+        "submitted_gold_exact_pairs": [
+          "Bundeswehr / Bundesheer",
+          "Polizeirevier / Polizeiinspektion"
+        ],
+        "submitted_gold_via_mangled": 0,
+        "submitted_gold_via_mangled_pairs": [],
+        "tp": 2,
+        "verifier_recall_on_submitted_candidates": 1.0,
+        "verifier_recall_formula": "TP / submitted_gold_exact",
+        "candidates": [
+          {
+            "rank": 1,
+            "lemma_a": "Polizeirevier",
+            "lemma_b": "Polizeiinspektion",
+            "flag": "HIGH",
+            "cos": 0.9291,
+            "gold_exact": true,
+            "gold_via_mangled": false,
+            "gold_label": "Polizeirevier / Polizeiinspektion",
+            "verdict": "TP",
+            "llm_kind": "lexical_pair",
+            "llm_lemma_a": "Polizeirevier",
+            "llm_lemma_b": "Polizeiinspektion",
+            "llm_items_referencing": 1
+          },
+          {
+            "rank": 2,
+            "lemma_a": "Bundeswehr",
+            "lemma_b": "Bundesheer",
+            "flag": "HIGH",
+            "cos": 0.7839,
+            "gold_exact": true,
+            "gold_via_mangled": false,
+            "gold_label": "Bundeswehr / Bundesheer",
+            "verdict": "TP",
+            "llm_kind": "lexical_pair",
+            "llm_lemma_a": "Bundeswehr",
+            "llm_lemma_b": "Bundesheer",
+            "llm_items_referencing": 1
+          },
+          {
+            "rank": 3,
+            "lemma_a": "leisten",
+            "lemma_b": "helfen",
+            "flag": "HIGH",
+            "cos": 0.7672,
+            "gold_exact": false,
+            "gold_via_mangled": false,
+            "gold_label": null,
+            "verdict": "rejected_other",
+            "llm_kind": "other",
+            "llm_lemma_a": "leisten",
+            "llm_lemma_b": "helfen",
+            "llm_items_referencing": 1
+          },
+          {
+            "rank": 4,
+            "lemma_a": "Meinungsfreiheit",
+            "lemma_b": "Bundesverfassung",
+            "flag": "HIGH",
+            "cos": 0.7421,
+            "gold_exact": false,
+            "gold_via_mangled": false,
+            "gold_label": null,
+            "verdict": "rejected_other",
+            "llm_kind": "other",
+            "llm_lemma_a": "Meinungsfreiheit",
+            "llm_lemma_b": "Bundesverfassung",
+            "llm_items_referencing": 1
+          },
+          {
+            "rank": 5,
+            "lemma_a": "schützen",
+            "lemma_b": "garantieren",
+            "flag": "HIGH",
+            "cos": 0.737,
+            "gold_exact": false,
+            "gold_via_mangled": false,
+            "gold_label": null,
+            "verdict": "rejected_other",
+            "llm_kind": "other",
+            "llm_lemma_a": "schützen",
+            "llm_lemma_b": "garantieren",
+            "llm_items_referencing": 1
+          }
+        ]
+      },
+      "pair_trace": [
+        {
+          "index": 1,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Januar",
+            "at_lemma": "Jänner",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Januar",
+            "gold_form": "Januar",
+            "actual_lemma": "Januar",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Jänner",
+            "gold_form": "Jänner",
+            "actual_lemma": "Jänner",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Zahl",
+              "cos": 0.6493,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Januar",
+              "cos": 0.5439,
+              "pool": "deferred_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "deferred_by_budget",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 2,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Krankenhaus",
+            "at_lemma": "Spital",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Krankenhaus",
+            "gold_form": "Krankenhäuser",
+            "actual_lemma": "Krankenhaus",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Spital",
+            "gold_form": "Spitäler",
+            "actual_lemma": "Spitäler",
+            "form_source": "word_form:gold_form=Spitäler",
+            "matched_word_form": "Spitäler"
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Spitäler",
+              "cos": 0.6862,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Krankenhaus",
+              "cos": 0.6862,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 6,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "mangled_spacy",
+          "diagnostic_flags": [
+            "mangled_spacy"
+          ]
+        },
+        {
+          "index": 3,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Treppenhaus",
+            "at_lemma": "Stiegenhaus",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Treppenhaus",
+            "gold_form": "Treppenhäusern",
+            "actual_lemma": "Treppenhäuser",
+            "form_source": "word_form:gold_form=Treppenhäusern",
+            "matched_word_form": "Treppenhäusern"
+          },
+          "at": {
+            "expected": "Stiegenhaus",
+            "gold_form": "Stiegenhäusern",
+            "actual_lemma": "Stiegenhäuser",
+            "form_source": "word_form:gold_form=Stiegenhäusern",
+            "matched_word_form": "Stiegenhäusern"
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "none",
+            "de_partner": {
+              "word": "Universität",
+              "cos": 0.5737,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Beleuchtung",
+              "cos": 0.5331,
+              "pool": "deferred_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "mangled_spacy",
+          "diagnostic_flags": [
+            "mangled_spacy"
+          ]
+        },
+        {
+          "index": 4,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Kartoffel",
+            "at_lemma": "Erdapfel",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Kartoffel",
+            "gold_form": "Kartoffeln",
+            "actual_lemma": "Kartoffel",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Erdapfel",
+            "gold_form": "Erdäpfel",
+            "actual_lemma": "Erdäpfel",
+            "form_source": "word_form:gold_form=Erdäpfel",
+            "matched_word_form": "Erdäpfel"
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Erdäpfel",
+              "cos": 0.5851,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Kartoffel",
+              "cos": 0.5851,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "mangled_spacy",
+          "diagnostic_flags": [
+            "mangled_spacy"
+          ]
+        },
+        {
+          "index": 5,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Quark",
+            "at_lemma": "Topfen",
+            "in_seed_dictionary": true
+          },
+          "de": {
+            "expected": "Quark",
+            "gold_form": "Quark",
+            "actual_lemma": "Quark",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Topfen",
+            "gold_form": "Topfen",
+            "actual_lemma": "Topfen",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "none",
+            "de_partner": {
+              "word": "Häferl",
+              "cos": 0.4714,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Kartoffel",
+              "cos": 0.5718,
+              "pool": "deferred_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "wrong_semantic_pair",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 6,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Aprikose",
+            "at_lemma": "Marille",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Aprikose",
+            "gold_form": "Aprikose",
+            "actual_lemma": "Aprikose",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Marille",
+            "gold_form": "Marille",
+            "actual_lemma": "Marille",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "none",
+            "de_partner": {
+              "word": "Palatschinken",
+              "cos": 0.4708,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Kantine",
+              "cos": 0.5916,
+              "pool": "deferred_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "wrong_semantic_pair",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 7,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Sahne",
+            "at_lemma": "Obers",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Sahne",
+            "gold_form": "Sahne",
+            "actual_lemma": "Sahne",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Obers",
+            "gold_form": "Obers",
+            "actual_lemma": "Obers",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "none",
+            "de_partner": {
+              "word": "geben",
+              "cos": 0.4579,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "warm",
+              "cos": 0.4983,
+              "pool": "deferred_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "wrong_semantic_pair",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 8,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Brötchen",
+            "at_lemma": "Semmel",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Brötchen",
+            "gold_form": "Brötchen",
+            "actual_lemma": "Brötchen",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Semmel",
+            "gold_form": "Semmel",
+            "actual_lemma": "Semmel",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Palatschinken",
+              "cos": 0.5412,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Brötchen",
+              "cos": 0.4801,
+              "pool": "deferred_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "deferred_by_budget",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 9,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Gehweg",
+            "at_lemma": "Gehsteig",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Gehweg",
+            "gold_form": "Gehwege",
+            "actual_lemma": "Gehwege",
+            "form_source": "word_form:gold_form=Gehwege",
+            "matched_word_form": "Gehwege"
+          },
+          "at": {
+            "expected": "Gehsteig",
+            "gold_form": "Gehsteig",
+            "actual_lemma": "Gehsteig",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Gehsteig",
+              "cos": 0.5786,
+              "pool": "deferred_pool",
+              "kind": "rare_probe"
+            },
+            "at_partner": {
+              "word": "Gehwege",
+              "cos": 0.5786,
+              "pool": "deferred_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "mangled_spacy",
+          "diagnostic_flags": [
+            "mangled_spacy"
+          ]
+        },
+        {
+          "index": 10,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Polizeirevier",
+            "at_lemma": "Polizeiinspektion",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Polizeirevier",
+            "gold_form": "Polizeirevier",
+            "actual_lemma": "Polizeirevier",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Polizeiinspektion",
+            "gold_form": "Polizeiinspektion",
+            "actual_lemma": "Polizeiinspektion",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Polizeiinspektion",
+              "cos": 0.9291,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Polizeirevier",
+              "cos": 0.9291,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 1,
+            "size": 32
+          },
+          "submitted": true,
+          "verified": "TP",
+          "primary_drop_reason": "OK",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 11,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Bundestag",
+            "at_lemma": "Nationalrat",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Bundestag",
+            "gold_form": "Bundestag",
+            "actual_lemma": "Bundestag",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Nationalrat",
+            "gold_form": "Nationalrat",
+            "actual_lemma": "Nationalrat",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Nationalrat",
+              "cos": 0.6345,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Bundestag",
+              "cos": 0.6345,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 13,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "cut_by_llm_limit",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 12,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Grundgesetz",
+            "at_lemma": "Bundesverfassung",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Grundgesetz",
+            "gold_form": "Grundgesetz",
+            "actual_lemma": "Grundgesetz",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Bundesverfassung",
+            "gold_form": "Bundesverfassung",
+            "actual_lemma": "Bundesverfassung",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "deferred_pool",
+            "de_partner": {
+              "word": "Bundesverfassung",
+              "cos": 0.7346,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Grundgesetz",
+              "cos": 0.7346,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "deferred_by_budget",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 13,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Bundeswehr",
+            "at_lemma": "Bundesheer",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Bundeswehr",
+            "gold_form": "Bundeswehr",
+            "actual_lemma": "Bundeswehr",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Bundesheer",
+            "gold_form": "Bundesheer",
+            "actual_lemma": "Bundesheer",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "llm_pool",
+            "de_partner": {
+              "word": "Bundesheer",
+              "cos": 0.7839,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Bundeswehr",
+              "cos": 0.7839,
+              "pool": "llm_pool",
+              "kind": "vector_pair"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": 2,
+            "size": 32
+          },
+          "submitted": true,
+          "verified": "TP",
+          "primary_drop_reason": "OK",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 14,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Metzger",
+            "at_lemma": "Fleischhauer",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Metzger",
+            "gold_form": "Metzger",
+            "actual_lemma": "Metzger",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Fleischhauer",
+            "gold_form": "Fleischhauer",
+            "actual_lemma": "Fleischhauer",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "none",
+            "de_partner": {
+              "word": "Topfen",
+              "cos": 0.5256,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Polizeirevier",
+              "cos": 0.5336,
+              "pool": "deferred_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "wrong_semantic_pair",
+          "diagnostic_flags": []
+        },
+        {
+          "index": 15,
+          "case_id": null,
+          "gold": {
+            "de_lemma": "Schornsteinfeger",
+            "at_lemma": "Rauchfangkehrer",
+            "in_seed_dictionary": false
+          },
+          "de": {
+            "expected": "Schornsteinfeger",
+            "gold_form": "Schornsteinfeger",
+            "actual_lemma": "Schornsteinfeger",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "at": {
+            "expected": "Rauchfangkehrer",
+            "gold_form": "Rauchfangkehrer",
+            "actual_lemma": "Rauchfangkehrer",
+            "form_source": "index_exact",
+            "matched_word_form": null
+          },
+          "unique_diff": "both_unique",
+          "semantic_pool": {
+            "pair_pool": "none",
+            "de_partner": {
+              "word": "Verordnung",
+              "cos": 0.5326,
+              "pool": "deferred_pool",
+              "kind": "vector_pair"
+            },
+            "at_partner": {
+              "word": "Polizeirevier",
+              "cos": 0.5317,
+              "pool": "deferred_pool",
+              "kind": "rare_probe"
+            },
+            "de_in_pools": true,
+            "at_in_pools": true
+          },
+          "payload": {
+            "rank": null,
+            "size": 32
+          },
+          "submitted": false,
+          "verified": "N/A",
+          "primary_drop_reason": "wrong_semantic_pair",
+          "diagnostic_flags": []
+        }
+      ],
+      "pair_trace_summary": {
+        "OK": 2,
+        "mangled_spacy": 4,
+        "not_unique": 0,
+        "missing_from_pools": 0,
+        "wrong_semantic_pair": 5,
+        "deferred_by_budget": 3,
+        "dropped_in_payload": 0,
+        "cut_by_llm_limit": 1,
+        "llm_rejected_or_wrong_form": 0,
+        "llm_not_run": 0
+      },
+      "persistence": {
+        "db_path": "/tmp/lingva_e2e_eval_w2susopp/persistence_realistic.db",
+        "items": 2,
+        "first_save": {
+          "comparison_results": 2,
+          "lexical_pairs": 1,
+          "semantic_shifts": 0,
+          "regional_dictionary": 1
+        },
+        "second_save": {
+          "comparison_results": 2,
+          "lexical_pairs": 0,
+          "semantic_shifts": 0,
+          "regional_dictionary": 0
+        },
+        "rows": {
+          "comparison_results": 4,
+          "lexical_pairs": 1,
+          "semantic_shifts": 0,
+          "regional_dictionary": 1
+        },
+        "append_only_comparison_results": true,
+        "append_only_expected_rows": 4,
+        "dictionaries_unchanged_on_repeat": true
+      },
+      "elapsed_sec": 14.13
+    }
+  }
+}
