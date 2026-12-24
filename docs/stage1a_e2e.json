@@ -1,0 +1,376 @@
+{
+  "generated_at": "2026-12-24T11:44:01",
+  "git_commit": "4c6afe0",
+  "llm_mode": "off",
+  "llm_settings_file": "/tmp/lingva_e2e_eval_yf1c3ewx/llm_settings_empty.json",
+  "verify_compare_candidates_called": false,
+  "limit": 5,
+  "datasets": {
+    "synthetic": {
+      "dataset": "synthetic",
+      "dataset_version": "1.0",
+      "db_path": "/tmp/lingva_e2e_eval_yf1c3ewx/eval_synthetic.db",
+      "git_commit": "4c6afe0",
+      "spacy_model": "de_core_news_sm",
+      "seeded_dictionary": {
+        "rows_total": 4,
+        "at_lemmas": [
+          "marillen",
+          "topfen"
+        ],
+        "ch_lemmas": [
+          "grüezi",
+          "velo"
+        ]
+      },
+      "seed_dictionary_check": {
+        "mismatches": []
+      },
+      "documents": {
+        "a": {
+          "id": 1,
+          "filename": "DE_synthetic.txt",
+          "country": "DE",
+          "unique_lemmas": 46
+        },
+        "b": {
+          "id": 2,
+          "filename": "AT_synthetic.txt",
+          "country": "AT",
+          "unique_lemmas": 46
+        }
+      },
+      "gold": {
+        "positives": 29,
+        "in_seed": 1,
+        "out_of_seed": 28,
+        "hard_negatives": 10
+      },
+      "meta": {
+        "embedder_available": true,
+        "max_per_side": 10,
+        "llm_limit": 5,
+        "llm_mode": "off",
+        "llm_settings_file": "/tmp/lingva_e2e_eval_yf1c3ewx/llm_settings_empty.json"
+      },
+      "pool_sizes": {
+        "total_unique": 92,
+        "llm_budget": 30,
+        "llm_pool": 30,
+        "orthographic": 0,
+        "deferred_pool": 40,
+        "payload": 30,
+        "payload_pairs": 30,
+        "payload_one_sided": 0
+      },
+      "candidate_recall": {
+        "llm_pool": {
+          "overall": {
+            "matched": 18,
+            "total": 29,
+            "recall": 0.6207
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 18,
+            "total": 28,
+            "recall": 0.6429
+          }
+        },
+        "deferred_pool": {
+          "overall": {
+            "matched": 14,
+            "total": 29,
+            "recall": 0.4828
+          },
+          "in_seed": {
+            "matched": 1,
+            "total": 1,
+            "recall": 1.0
+          },
+          "out_of_seed": {
+            "matched": 13,
+            "total": 28,
+            "recall": 0.4643
+          }
+        },
+        "payload": {
+          "overall": {
+            "matched": 18,
+            "total": 29,
+            "recall": 0.6207
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 18,
+            "total": 28,
+            "recall": 0.6429
+          }
+        }
+      },
+      "verification": {
+        "status": "N/A",
+        "called": false,
+        "limit": 5,
+        "reason": "LLM disabled: LLM_API_KEY=\"\" and empty LINGVA_LLM_SETTINGS_FILE"
+      },
+      "diagnostics": {
+        "prefix_only": [
+          "palatschink & pfannkuchen"
+        ],
+        "half_match": [],
+        "hard_negatives_any_lemma_in_payload": [
+          "Haus / Wohnung",
+          "Auto / Fahrzeug",
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Schule / Universität",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Brief / Paket"
+        ],
+        "hard_negatives_as_pair_in_payload": [
+          "Haus / Wohnung",
+          "Auto / Fahrzeug",
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Schule / Universität",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Brief / Paket"
+        ],
+        "hard_negatives_as_pair_in_pool": [
+          "Haus / Wohnung",
+          "Auto / Fahrzeug",
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Schule / Universität",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Brief / Paket",
+          "Vertrag / Rechnung",
+          "Richter / Zeuge"
+        ],
+        "mangling": [
+          "AT 'Paradeiser' absent; spaCy tokens near prefix: [('Paradeiser', 'Paradeis')]",
+          "AT 'Palatschinken' absent; spaCy tokens near prefix: [('Palatschinken', 'Palatschink')]"
+        ]
+      },
+      "persistence": {
+        "db_path": "/tmp/lingva_e2e_eval_yf1c3ewx/persistence_synthetic.db",
+        "items": 2,
+        "first_save": {
+          "comparison_results": 2,
+          "lexical_pairs": 1,
+          "semantic_shifts": 0,
+          "regional_dictionary": 1
+        },
+        "second_save": {
+          "comparison_results": 2,
+          "lexical_pairs": 0,
+          "semantic_shifts": 0,
+          "regional_dictionary": 0
+        },
+        "rows": {
+          "comparison_results": 4,
+          "lexical_pairs": 1,
+          "semantic_shifts": 0,
+          "regional_dictionary": 1
+        },
+        "append_only_comparison_results": true,
+        "append_only_expected_rows": 4,
+        "dictionaries_unchanged_on_repeat": true
+      },
+      "elapsed_sec": 8.84
+    },
+    "realistic": {
+      "dataset": "realistic",
+      "dataset_version": "1.1",
+      "db_path": "/tmp/lingva_e2e_eval_yf1c3ewx/eval_realistic.db",
+      "git_commit": "4c6afe0",
+      "spacy_model": "de_core_news_sm",
+      "seeded_dictionary": {
+        "rows_total": 4,
+        "at_lemmas": [
+          "marillen",
+          "topfen"
+        ],
+        "ch_lemmas": [
+          "grüezi",
+          "velo"
+        ]
+      },
+      "seed_dictionary_check": {
+        "mismatches": []
+      },
+      "documents": {
+        "a": {
+          "id": 1,
+          "filename": "DE_bericht.txt",
+          "country": "DE",
+          "unique_lemmas": 130
+        },
+        "b": {
+          "id": 2,
+          "filename": "AT_bericht.txt",
+          "country": "AT",
+          "unique_lemmas": 114
+        }
+      },
+      "gold": {
+        "positives": 15,
+        "in_seed": 1,
+        "out_of_seed": 14,
+        "hard_negatives": 10
+      },
+      "meta": {
+        "embedder_available": true,
+        "max_per_side": 10,
+        "llm_limit": 5,
+        "llm_mode": "off",
+        "llm_settings_file": "/tmp/lingva_e2e_eval_yf1c3ewx/llm_settings_empty.json"
+      },
+      "pool_sizes": {
+        "total_unique": 210,
+        "llm_budget": 32,
+        "llm_pool": 32,
+        "orthographic": 0,
+        "deferred_pool": 153,
+        "payload": 32,
+        "payload_pairs": 32,
+        "payload_one_sided": 0
+      },
+      "candidate_recall": {
+        "llm_pool": {
+          "overall": {
+            "matched": 3,
+            "total": 15,
+            "recall": 0.2
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 3,
+            "total": 14,
+            "recall": 0.2143
+          }
+        },
+        "deferred_pool": {
+          "overall": {
+            "matched": 3,
+            "total": 15,
+            "recall": 0.2
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 3,
+            "total": 14,
+            "recall": 0.2143
+          }
+        },
+        "payload": {
+          "overall": {
+            "matched": 3,
+            "total": 15,
+            "recall": 0.2
+          },
+          "in_seed": {
+            "matched": 0,
+            "total": 1,
+            "recall": 0.0
+          },
+          "out_of_seed": {
+            "matched": 3,
+            "total": 14,
+            "recall": 0.2143
+          }
+        }
+      },
+      "verification": {
+        "status": "N/A",
+        "called": false,
+        "limit": 5,
+        "reason": "LLM disabled: LLM_API_KEY=\"\" and empty LINGVA_LLM_SETTINGS_FILE"
+      },
+      "diagnostics": {
+        "prefix_only": [],
+        "half_match": [
+          "behörde & polizeirevier",
+          "bundesverfassung & meinungsfreiheit",
+          "erneuerung & krankenhaus",
+          "krankenhaus & spitäler",
+          "polizeirevier & sperrung"
+        ],
+        "hard_negatives_any_lemma_in_payload": [
+          "Polizei / Behörde",
+          "Gesetz / Verordnung",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Vertrag / Rechnung",
+          "Richter / Zeuge"
+        ],
+        "hard_negatives_as_pair_in_payload": [
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Richter / Zeuge"
+        ],
+        "hard_negatives_as_pair_in_pool": [
+          "Auto / Fahrzeug",
+          "Schule / Universität",
+          "Arzt / Patient",
+          "Stadt / Dorf",
+          "Vertrag / Rechnung",
+          "Richter / Zeuge"
+        ],
+        "mangling": [
+          "AT 'Spital' absent; spaCy tokens near prefix: []",
+          "DE 'Treppenhaus' absent; spaCy tokens near prefix: [('Treppenhäusern', 'Treppenhäuser')]",
+          "AT 'Stiegenhaus' absent; spaCy tokens near prefix: [('Stiegenhäusern', 'Stiegenhäuser')]",
+          "AT 'Erdapfel' absent; spaCy tokens near prefix: []",
+          "DE 'Gehweg' absent; spaCy tokens near prefix: [('Gehwege', 'Gehwege')]"
+        ]
+      },
+      "persistence": {
+        "db_path": "/tmp/lingva_e2e_eval_yf1c3ewx/persistence_realistic.db",
+        "items": 2,
+        "first_save": {
+          "comparison_results": 2,
+          "lexical_pairs": 1,
+          "semantic_shifts": 0,
+          "regional_dictionary": 1
+        },
+        "second_save": {
+          "comparison_results": 2,
+          "lexical_pairs": 0,
+          "semantic_shifts": 0,
+          "regional_dictionary": 0
+        },
+        "rows": {
+          "comparison_results": 4,
+          "lexical_pairs": 1,
+          "semantic_shifts": 0,
+          "regional_dictionary": 1
+        },
+        "append_only_comparison_results": true,
+        "append_only_expected_rows": 4,
+        "dictionaries_unchanged_on_repeat": true
+      },
+      "elapsed_sec": 8.5
+    }
+  }
+}

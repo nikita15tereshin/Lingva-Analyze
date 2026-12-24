@@ -44,24 +44,15 @@ def process_document_background(
     task_id: str, file_path: str, filename: str,
     country: str | None, doc_type: str | None, external_code: str | None,
 ):
-    """Фоновая обработка: извлечение текста, NLP, сохранение в БД."""
+    """Фоновая обработка: извлечение текста, NLP, сохранение в БД через DocumentService."""
+    from src.services.document_service import process_and_store_document
     db = SessionLocal()
     try:
-        set_task_status(task_id, "извлечение текста...")
-        text = extract_and_normalize(file_path, filename)
-
-        set_task_status(task_id, "создание записи в БД...")
-        doc = create_document(
-            db, filename=filename,
+        set_task_status(task_id, "обработка документа (текст, NLP, БД)...")
+        doc = process_and_store_document(
+            db, file_path, filename,
             country=country, doc_type=doc_type, external_code=external_code,
         )
-
-        set_task_status(task_id, "NLP-анализ...")
-        nlp_data = process_text(text)
-
-        set_task_status(task_id, "сохранение в БД (предложения, токены, индекс)...")
-        save_nlp_data_to_db(db, doc.id, nlp_data)
-
         set_task_status(task_id, f"готово (document_id={doc.id})")
     except Exception as e:
         db.rollback()

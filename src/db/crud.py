@@ -1,6 +1,49 @@
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from src.db.models import Document, Sentence, Token, LexicalIndex
+from src.nlp.sanitize import clean_lemma_pos, sanitize_text
+
+# Размер батча для чтения/вставки токенов (не упираемся в лимит параметров).
+TOKEN_BATCH_SIZE = 500
+
+# Допустимые страны документа: совпадает с CHECK-ограничением ck_documents_country
+# (см. src/db/models.py) и валидацией API (src/api/main.py:VALID_COUNTRIES).
+VALID_DOCUMENT_COUNTRIES = ("DE", "AT", "CH")
+
+# Сентинел «поле не передано» для частичного обновления метаданных.
+_UNSET = object()
+
+
+def _token_upsert_stmt(db: Session, values: list[dict]):
+    """INSERT ... ON CONFLICT (lemma, pos) DO NOTHING.
+
+    Ключ uq_tokens_lemma_pos может быть уже занят: повторный клик по загрузке
+    или параллельная обработка того же документа не должны ронять импорт
+    через UniqueViolation. Для PostgreSQL/SQLite используется диалектный
+    on_conflict_do_nothing, для прочих диалектов — обычный insert
+    (в проекте БД — PostgreSQL, см. src/dictionaries/validator.py).
+    """
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        stmt = pg_insert(Token.__table__).values(values)
+        return stmt.on_conflict_do_nothing(index_elements=["lemma", "pos"])
+    if dialect == "sqlite":
+        stmt = sqlite_insert(Token.__table__).values(values)
+        return stmt.on_conflict_do_nothing(index_elements=["lemma", "pos"])
+    return Token.__table__.insert().values(values)
+
+
+def _load_token_ids(db: Session, lemmas: set[str]) -> dict[tuple[str, str], int]:
+    """Читает id существующих токенов по леммам (батчами)."""
+    cache: dict[tuple[str, str], int] = {}
+    lemma_list = sorted(lemmas)
+    for i in range(0, len(lemma_list), TOKEN_BATCH_SIZE):
+        batch = lemma_list[i:i + TOKEN_BATCH_SIZE]
+        for tok in db.query(Token).filter(Token.lemma.in_(batch)).all():
+            cache[(tok.lemma, tok.pos)] = tok.id
+    return cache
 
 
 def create_document(
@@ -29,6 +72,54 @@ def create_document(
     return db_doc
 
 
+def normalize_document_country(country: str | None) -> str | None:
+    """Нормализует страну документа к 'DE'/'AT'/'CH' либо к None (не указана).
+
+    Пустая строка/None очищают значение. Недопустимая страна — ValueError,
+    чтобы не ловить DataError/IntegrityError на CHECK-ограничении схемы.
+    """
+    clean = (country or "").strip().upper() or None
+    if clean is not None and clean not in VALID_DOCUMENT_COUNTRIES:
+        raise ValueError(
+            f"Страна должна быть одной из {list(VALID_DOCUMENT_COUNTRIES)}, получено: {country!r}"
+        )
+    return clean
+
+
+def update_document_metadata(
+    db: Session,
+    doc_id: int,
+    country=_UNSET,
+    external_code=_UNSET,
+    doc_type=_UNSET,
+) -> Document | None:
+    """Обновляет метаданные документа (страна, код, тип) в одной транзакции.
+
+    Поля, которые не переданы (сентинел _UNSET), не меняются. Пустая строка
+    или None очищают значение. Возвращает обновлённый Document или None,
+    если документа нет. При IntegrityError (например, занятый external_code)
+    транзакция откатывается и исключение пробрасывается вызывающему коду.
+    """
+    doc = db.get(Document, doc_id)
+    if doc is None:
+        return None
+
+    if country is not _UNSET:
+        doc.country = normalize_document_country(country)
+    if external_code is not _UNSET:
+        doc.external_code = (external_code or "").strip() or None
+    if doc_type is not _UNSET:
+        doc.doc_type = (doc_type or "").strip() or None
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(doc)
+    return doc
+
+
 def save_nlp_data_to_db(db: Session, doc_id: int, nlp_data: dict):
     """
     Сохраняет предложения и лексический индекс пакетно (для больших документов).
@@ -41,37 +132,41 @@ def save_nlp_data_to_db(db: Session, doc_id: int, nlp_data: dict):
     if not sentences_data:
         return
 
-    # 1. Собираем уникальные (lemma, pos) и пакетно синхронизируем таблицу tokens
+    # 1. Собираем уникальные (lemma, pos) и пакетно синхронизируем таблицу tokens.
+    #    Леммы санируются (управляющие символы/мягкий перенос из PDF), пустые
+    #    после очистки строки в tokens не отправляются.
     needed_keys: set[tuple[str, str]] = set()
     for sent_data in sentences_data:
         for token_data in sent_data["tokens"]:
-            if token_data["pos"] not in ("PUNCT", "SPACE"):
-                needed_keys.add((token_data["lemma"], token_data["pos"]))
+            if token_data["pos"] in ("PUNCT", "SPACE"):
+                continue
+            key = clean_lemma_pos(token_data["lemma"], token_data["pos"])
+            if key is not None:
+                needed_keys.add(key)
 
-    token_cache: dict[tuple[str, str], int] = {}
-    unique_lemmas = list({lemma for lemma, _ in needed_keys})
-    for i in range(0, len(unique_lemmas), 500):
-        batch = unique_lemmas[i:i + 500]
-        for tok in db.query(Token).filter(Token.lemma.in_(batch)).all():
-            token_cache[(tok.lemma, tok.pos)] = tok.id
+    token_cache: dict[tuple[str, str], int] = _load_token_ids(
+        db, {lemma for lemma, _ in needed_keys}
+    )
 
-    missing_tokens = [
-        Token(lemma=lemma, pos=pos)
-        for lemma, pos in sorted(needed_keys)
-        if (lemma, pos) not in token_cache
-    ]
-    if missing_tokens:
-        db.add_all(missing_tokens)
-        db.flush()
-        for tok in missing_tokens:
-            token_cache[(tok.lemma, tok.pos)] = tok.id
+    missing_keys = sorted(key for key in needed_keys if key not in token_cache)
+    for i in range(0, len(missing_keys), TOKEN_BATCH_SIZE):
+        batch = missing_keys[i:i + TOKEN_BATCH_SIZE]
+        db.execute(_token_upsert_stmt(
+            db, [{"lemma": lemma, "pos": pos} for lemma, pos in batch]
+        ))
+    if missing_keys:
+        # Добираем id из БД: строки могли вставить параллельные загрузки,
+        # тогда ON CONFLICT DO NOTHING ничего не вернул, а id уже есть.
+        token_cache.update(_load_token_ids(
+            db, {lemma for lemma, _ in missing_keys}
+        ))
 
     # 2. Пакетно вставляем предложения одним flush
     db_sentences = [
         Sentence(
             document_id=doc_id,
             sentence_number=sent_data["sent_id"],
-            text=" ".join(t["word"] for t in sent_data["tokens"]),
+            text=" ".join(sanitize_text(t["word"]) for t in sent_data["tokens"]),
         )
         for sent_data in sentences_data
     ]
@@ -86,11 +181,15 @@ def save_nlp_data_to_db(db: Session, doc_id: int, nlp_data: dict):
             pos_tag = token_data["pos"]
             if pos_tag in ("PUNCT", "SPACE"):
                 continue
+            key = clean_lemma_pos(token_data["lemma"], pos_tag)
+            token_id = token_cache.get(key) if key is not None else None
+            if token_id is None:
+                continue  # пустая после очистки лемма или id не найден в БД
             index_mappings.append({
-                "token_id": token_cache[(token_data["lemma"], pos_tag)],
+                "token_id": token_id,
                 "sentence_id": db_sent.id,
                 "position": word_position,
-                "word_form": token_data["word"],
+                "word_form": sanitize_text(token_data["word"]) or key[0],
             })
             word_position += 1
 

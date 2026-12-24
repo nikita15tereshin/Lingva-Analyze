@@ -89,7 +89,15 @@ DEFAULT_LEXICAL_PAIRS = [
     # concept, de_word, at_word, ch_word
     ("Вооруженные силы", "Bundeswehr", "Bundesheer", "Schweizer Armee"),
     ("Министерство внутренних дел", "Bundesministerium des Innern", "Bundesministerium für Inneres", "Eidgenössisches Departement für Umwelt, Verkehr, Energie und Kommunikation"),
-    ("Ведомство безопасности", "Verfassungsschutz", "Verfassungsschutz", "fedpol"),
+    # В Австрии орган внутренней безопасности — Staatsschutz (DSN/LSE), а
+    # «Verfassungsschutz» — общенемецкий термин: раньше AT-член пары совпадал с
+    # DE-словом и glossary.py ошибочно помечал Verfassungsschutz как австрицизм.
+    # В Швейцарии аналог — Nachrichtendienst des Bundes (NDB); fedpol — это
+    # федеральное полицейское ведомство (Bundesamt für Polizei), а не аналог
+    # Verfassungsschutz, поэтому ложную привязку fedpol -> Verfassungsschutz
+    # заменили корректным термином.
+    ("Ведомство безопасности", "Verfassungsschutz", "Staatsschutz",
+     "Nachrichtendienst des Bundes"),
     ("Железная дорога", "Bahn", "ÖBB", "SBB"),
     ("Пиво низовой бродящий", "Pils", "Bier", "Bier"),
 ]
@@ -102,14 +110,14 @@ DEFAULT_SEMANTIC_SHIFTS = [
      ["schule", "abitur", "klassen", "lehrer", "maturanten", "unterricht"],
      ["Das Gymnasium ist eine Schule mit gymnasialer Bildung und Abitur.",
       "Die Lehrerin unterrichtet am Gymnasium drei Klassen."]),
-    ("Gymnasium", "AT", "спортивный зал",
-     ["sport", "geräte", "fitness", "turnsaal", "training"],
-     ["Im Gymnasium der Universität stehen neue Geräte für das Training.",
-      "Das Gymnasium ist mit Fitnessgeräten und Matten ausgestattet."]),
-    ("Gymnasium", "CH", "тип средней школы (гимназия)",
+    ("Gymnasium", "AT", "тип средней школы (гимназия)",
      ["schule", "matura", "klassen", "lehrer", "unterricht"],
      ["Er besucht das Gymnasium und macht die Matura.",
       "Am Gymnasium unterrichten Lehrer verschiedene Schulfächer."]),
+    ("Gymnasium", "CH", "спортивный зал",
+     ["sport", "geräte", "fitness", "turnsaal", "training"],
+     ["Im Gymnasium der Universität stehen neue Geräte für das Training.",
+      "Das Gymnasium ist mit Fitnessgeräten und Matten ausgestattet."]),
     ("Parlament", "DE", "бундестаг как институт; здание",
      ["bundestag", "abgeordnete", "gesetzgebung"],
      ["Das Parlament beschloss das Gesetz mit den Stimmen der Abgeordneten.",
@@ -127,6 +135,26 @@ DEFAULT_SEMANTIC_SHIFTS = [
      ["Die Verwaltung beschäftigte mehrere Beamte im Personalwesen.",
       "Als Angestellter der Kantonsverwaltung gilt er als Beamter."]),
 ]
+
+
+def _norm_pair_term(term: str | None) -> str:
+    return (term or "").strip().lower()
+
+
+def _pair_is_degenerate(pair: LexicalPair) -> bool:
+    """Вырожденная пара: AT/CH-член совпадает с DE-словом или AT == CH.
+
+    Такая пара не описывает региональный вариант (например, старый сид
+    Verfassungsschutz/Verfassungsschutz или Pils/Bier/Bier) и портит словарь.
+    """
+    de_key = _norm_pair_term(pair.de_word)
+    at_key = _norm_pair_term(pair.at_word)
+    ch_key = _norm_pair_term(pair.ch_word)
+    if at_key and at_key == de_key:
+        return True
+    if ch_key and ch_key == de_key:
+        return True
+    return bool(at_key and ch_key and at_key == ch_key)
 
 
 def seed_defaults(db: Session) -> dict:
@@ -148,9 +176,31 @@ def seed_defaults(db: Session) -> dict:
         added_params += 1
 
     added_pairs = 0
+    repaired_pairs = 0
     for concept, de_w, at_w, ch_w in DEFAULT_LEXICAL_PAIRS:
         exists = db.query(LexicalPair).filter(LexicalPair.concept == concept).first()
         if exists:
+            changed = False
+            if _pair_is_degenerate(exists) and (
+                exists.de_word != de_w
+                or exists.at_word != at_w
+                or exists.ch_word != ch_w
+            ):
+                # Чиним вырожденную пару, засеянную старой версией defaults.
+                exists.de_word = de_w
+                exists.at_word = at_w
+                exists.ch_word = ch_w
+                changed = True
+            elif (
+                (exists.ch_word or "").strip().lower() == "fedpol"
+                and (ch_w or "").strip().lower() != "fedpol"
+            ):
+                # Историческая ложная привязка: fedpol не является аналогом
+                # Verfassungsschutz (в CH это Nachrichtendienst des Bundes).
+                exists.ch_word = ch_w
+                changed = True
+            if changed:
+                repaired_pairs += 1
             continue
         db.add(LexicalPair(concept=concept, de_word=de_w, at_word=at_w, ch_word=ch_w))
         added_pairs += 1
@@ -173,4 +223,5 @@ def seed_defaults(db: Session) -> dict:
 
     db.commit()
     return {"parameters": added_params, "lexical_pairs": added_pairs,
+            "lexical_pairs_repaired": repaired_pairs,
             "semantic_shifts": added_shifts}

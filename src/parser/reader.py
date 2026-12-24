@@ -1,19 +1,20 @@
 import os
-import re
 import io
 
 import docx
 import fitz  # PyMuPDF — заметно лучше PyPDF2 справляется с реальными госотчетами
 
+from src.nlp.sanitize import sanitize_text
+
 
 def normalize_text(text: str) -> str:
     """
-    Удаление лишних пробелов и спецсимволов.
+    Удаление лишних пробелов, управляющих символов (\x07 и т.п.) и мягкого
+    переноса (\u00ad): они попадают из PDF в леммы и ломают uq_tokens_lemma_pos.
     ВАЖНО: для немецкого НЕ приводим к нижнему регистру — spaCy опирается
     на заглавные буквы при распознавании существительных.
     """
-    text = re.sub(r'\s+', ' ', text)
-    return text.strip()
+    return sanitize_text(text)
 
 
 def read_txt(file_obj) -> str:

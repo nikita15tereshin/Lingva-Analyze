@@ -7,6 +7,7 @@ XLSX — сводная книга по всем прогнанным парам
 """
 
 import io
+import re
 
 import pandas as pd
 from sqlalchemy import func
@@ -120,5 +121,354 @@ def export_workbook_xlsx(db: Session) -> bytes:
             if not contexts.empty:
                 contexts.to_excel(writer, sheet_name=f"{safe}_контексты",
                                   index=False)
+
+    return buffer.getvalue()
+
+
+# --- Экспорт отчёта сравнения двух документов (compare_documents) в XLSX ---
+
+# --- Чистка текста отчёта: мягкие переносы, переносы строк и символьный шум ---
+
+_SOFT_HYPHEN = "\u00ad"
+_WS_RE = re.compile(r"\s+")
+
+
+def _clean_text(value: object) -> str:
+    """Текст для ячейки XLSX: без мягкого переноса, пробелы/переносы -> один пробел."""
+    if value is None:
+        return ""
+    text = str(value).replace(_SOFT_HYPHEN, "")
+    return _WS_RE.sub(" ", text).strip()
+
+
+def _has_word_char(value: object) -> bool:
+    """Есть ли в строке буква или цифра (отсекает §, •, --- и прочие символы)."""
+    return any(ch.isalnum() for ch in str(value or ""))
+
+
+def _clean_contexts(contexts: object) -> list[str]:
+    """Контексты без мягких переносов и с нормализованными пробелами."""
+    cleaned: list[str] = []
+    for context in contexts or []:
+        text = _clean_text(context)
+        if text:
+            cleaned.append(text)
+    return cleaned
+
+
+def _clean_forms(forms: object) -> list[str]:
+    """Исходные словоформы без мягких переносов; шумовые формы отброшены."""
+    cleaned: list[str] = []
+    for form in forms or []:
+        text = _clean_text(form)
+        if text and not _is_noise_report_lemma(text) and text not in cleaned:
+            cleaned.append(text)
+    return cleaned
+
+
+# Лист «Найденные пары»: только пары A <-> B (без пустых сторон).
+_COMPARE_LLM_PAIR_COLUMNS = [
+    "lemma_a", "lemma_b", "relation_type", "concept", "meaning",
+    "confidence", "comment", "context_a", "context_b",
+]
+# Лист «Орфография»: детерминированные пары ß <-> ss.
+_COMPARE_ORTHO_COLUMNS = ["word_a", "word_b", "confidence"]
+# Лист «Регионализмы»: одиночные термины (side A/B).
+_COMPARE_REGIONAL_COLUMNS = [
+    "side", "country", "lemma", "meaning", "confidence", "contexts",
+]
+_COMPARE_VOCABULARY_COLUMNS = [
+    "type", "lemma", "word_forms", "freq_a", "freq_b",
+]
+
+_LEMMA_EDGE_RE = re.compile(r"^[^0-9A-Za-zÄÖÜäöüß]+|[^0-9A-Za-zÄÖÜäöüß]+$")
+
+
+def _is_noise_report_lemma(value: object) -> bool:
+    """Шум для отчёта: без букв, одиночный символ/цифры/пунктуация."""
+    text = _clean_text(value).replace("\u200b", "")
+    cleaned = _LEMMA_EDGE_RE.sub("", text).strip("-").strip()
+    if not cleaned:
+        return True
+    if not any(ch.isalpha() for ch in cleaned):
+        return True
+    return len(cleaned) == 1
+
+
+def _split_llm_items(llm_items) -> tuple[list[dict], list[dict]]:
+    """Разделить элементы LLM на пары A<->B и одиночные регионализмы."""
+    if isinstance(llm_items, dict):
+        pairs = [x for x in (llm_items.get("pairs") or []) if isinstance(x, dict)]
+        regional = [
+            x for x in (llm_items.get("regionalisms") or []) if isinstance(x, dict)
+        ]
+        return pairs, regional
+    pairs: list[dict] = []
+    regional: list[dict] = []
+    for item in llm_items or []:
+        if not isinstance(item, dict):
+            continue
+        kind = (item.get("kind") or "").strip()
+        if kind == "regional_word":
+            regional.append(item)
+        elif kind == "lexical_pair":
+            pairs.append(item)
+        elif kind != "other":
+            if _clean_text(item.get("lemma_a")) and _clean_text(item.get("lemma_b")):
+                pairs.append(item)
+    return pairs, regional
+
+
+def _comparison_summary_rows(compare_res: dict, llm_items) -> list[dict]:
+    """Строки листа «Сводка»: метаданные документов и актуальные счётчики."""
+    doc_a = compare_res.get("doc_a") or {}
+    doc_b = compare_res.get("doc_b") or {}
+    pairs_rows = _comparison_pairs_rows(compare_res, llm_items)
+    ortho_rows = _comparison_ortho_rows(compare_res)
+    regional_rows = _comparison_regional_rows(compare_res, llm_items)
+    regional_a = sum(1 for row in regional_rows if row.get("side") == "A")
+    regional_b = sum(1 for row in regional_rows if row.get("side") == "B")
+    rows = [
+        ("Файл A", doc_a.get("filename") or ""),
+        ("Страна A", doc_a.get("country") or ""),
+        ("Код A", doc_a.get("external_code") or ""),
+        ("Файл B", doc_b.get("filename") or ""),
+        ("Страна B", doc_b.get("country") or ""),
+        ("Код B", doc_b.get("external_code") or ""),
+        ("Общих лемм", int(compare_res.get("shared_total") or 0)),
+        ("Уникальных лемм A", int(compare_res.get("unique_a_total") or 0)),
+        ("Уникальных лемм B", int(compare_res.get("unique_b_total") or 0)),
+        ("Пар A ↔ B", len(pairs_rows)),
+        ("Орфографических пар (ß ↔ ss)", len(ortho_rows)),
+        ("Регионализмов A", regional_a),
+        ("Регионализмов B", regional_b),
+        ("Регионализмов всего", len(regional_rows)),
+    ]
+    return [{"Показатель": name, "Значение": value} for name, value in rows]
+
+
+def _comparison_pairs_rows(compare_res: dict, llm_items) -> list[dict]:
+    """Строки листа «Найденные пары»: только пары A <-> B с обеими сторонами.
+
+    Если llm_items переданы — подтверждённые LLM-пары (kind == lexical_pair и
+    обе леммы непустые). Иначе — детерминированные словарные пары из
+    semantic_candidates.llm_pool (опциональный слой БД).
+    """
+    rows: list[dict] = []
+    if llm_items is not None:
+        pairs, _ = _split_llm_items(llm_items)
+        for item in pairs:
+            lemma_a = _clean_text(item.get("lemma_a"))
+            lemma_b = _clean_text(item.get("lemma_b"))
+            if not lemma_a or not lemma_b:
+                continue  # в паре обязательны обе стороны
+            rows.append({
+                "lemma_a": lemma_a,
+                "lemma_b": lemma_b,
+                "relation_type": item.get("relation_type") or "",
+                "concept": _clean_text(item.get("concept")),
+                "meaning": _clean_text(item.get("meaning")),
+                "confidence": item.get("confidence", ""),
+                "comment": _clean_text(item.get("comment")),
+                "context_a": _clean_text(item.get("context_a")),
+                "context_b": _clean_text(item.get("context_b")),
+            })
+        return rows
+
+    sem = compare_res.get("semantic_candidates") or {}
+    for item in sem.get("llm_pool") or []:
+        if not isinstance(item, dict):
+            continue
+        kind = (item.get("kind") or "").strip()
+        if kind == "rare_probe":
+            word_a = item.get("word") or ""
+            word_b = item.get("nearest_in_a") or ""
+        else:
+            word_a = item.get("word_a") or ""
+            word_b = item.get("word_b") or ""
+        lemma_a = _clean_text(word_a)
+        lemma_b = _clean_text(word_b)
+        if not lemma_a or not lemma_b:
+            continue
+        rows.append({
+            "lemma_a": lemma_a,
+            "lemma_b": lemma_b,
+            "relation_type": "dictionary_equivalent",
+            "concept": _clean_text(item.get("concept")),
+            "meaning": _clean_text(item.get("meaning")),
+            "confidence": item.get("confidence", ""),
+            "comment": _clean_text(item.get("comment")),
+            "context_a": _clean_text(item.get("context_a") or item.get("context")),
+            "context_b": _clean_text(item.get("context_b")),
+        })
+    return rows
+
+
+def _comparison_ortho_rows(compare_res: dict) -> list[dict]:
+    """Строки листа «Орфография»: детерминированные пары ß <-> ss."""
+    sem = compare_res.get("semantic_candidates") or {}
+    rows: list[dict] = []
+    for item in sem.get("orthographic") or []:
+        if not isinstance(item, dict):
+            continue
+        word_a = _clean_text(item.get("word_a"))
+        word_b = _clean_text(item.get("word_b"))
+        if not word_a or not word_b:
+            continue
+        rows.append({
+            "word_a": word_a,
+            "word_b": word_b,
+            "confidence": item.get("confidence") or "ORTHOGRAPHIC",
+        })
+    return rows
+
+
+def _comparison_regional_rows(compare_res: dict, llm_items) -> list[dict]:
+    """Объединённый без дублей список регионализмов (LLM + словарный слой БД)."""
+    rows: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _add(side: str, country: str, lemma: str, meaning: str,
+             confidence, contexts: list[str]) -> None:
+        if side not in ("A", "B") or not lemma or _is_noise_report_lemma(lemma):
+            return
+        key = (side, lemma.lower())
+        if key in seen:
+            return
+        seen.add(key)
+        rows.append({
+            "side": side,
+            "country": country or "",
+            "lemma": lemma,
+            "meaning": meaning,
+            "confidence": confidence,
+            "contexts": " | ".join(_clean_contexts(contexts)),
+        })
+
+    # 1) LLM-регионализмы (приоритет)
+    if llm_items is not None:
+        _, regional_items = _split_llm_items(llm_items)
+        for item in regional_items:
+            side = str(item.get("side") or "").strip().upper()
+            if side not in ("A", "B"):
+                side = "A" if _clean_text(item.get("lemma_a")) else "B"
+            lemma = _clean_text(
+                item.get("lemma") or item.get("lemma_a") or item.get("lemma_b")
+            )
+            contexts: list[str] = []
+            if item.get("context"):
+                contexts.append(item.get("context"))
+            if side == "A" and item.get("context_a"):
+                contexts.append(item.get("context_a"))
+            if side == "B" and item.get("context_b"):
+                contexts.append(item.get("context_b"))
+            _add(
+                side,
+                str(item.get("country") or "").strip().upper(),
+                lemma,
+                _clean_text(item.get("meaning")),
+                item.get("confidence", ""),
+                contexts,
+            )
+
+    # 2) Опциональный словарный слой БД (unique_*_regional)
+    for side, key in (("A", "unique_a_regional"), ("B", "unique_b_regional")):
+        for item in compare_res.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            _add(
+                side,
+                item.get("region") or "",
+                _clean_text(item.get("lemma")),
+                _clean_text(item.get("meaning")),
+                "dictionary",
+                list(item.get("contexts") or []),
+            )
+    return rows
+
+
+def _comparison_vocabulary_rows(compare_res: dict) -> list[dict]:
+    """Строки листа «Общая и уникальная лексика»: shared_vocabulary + сэмплы.
+
+    Чисто пунктуационные/символьные токены (§, •, --- и т.п. без букв и цифр)
+    отбрасываются: в отчёте они только шумят.
+    """
+    rows: list[dict] = []
+    for item in compare_res.get("shared_vocabulary") or []:
+        if not isinstance(item, dict):
+            continue
+        lemma = _clean_text(item.get("lemma"))
+        if _is_noise_report_lemma(lemma):
+            continue
+        forms = _clean_forms(
+            list(item.get("word_forms_a") or []) + list(item.get("word_forms_b") or [])
+        )
+        rows.append({
+            "type": "shared",
+            "lemma": lemma,
+            "word_forms": ", ".join(forms),
+            "freq_a": item.get("freq_a", 0),
+            "freq_b": item.get("freq_b", 0),
+        })
+    for vocab_type, key in (("unique_A", "unique_a_sample"), ("unique_B", "unique_b_sample")):
+        for item in compare_res.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            lemma = _clean_text(item.get("lemma"))
+            if _is_noise_report_lemma(lemma):
+                continue
+            freq = item.get("freq", 0)
+            rows.append({
+                "type": vocab_type,
+                "lemma": lemma,
+                "word_forms": ", ".join(_clean_forms(item.get("word_forms"))),
+                "freq_a": freq if vocab_type == "unique_A" else 0,
+                "freq_b": freq if vocab_type == "unique_B" else 0,
+            })
+    return rows
+
+
+def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
+    """Книга XLSX по результату compare_documents() (отчёт сравнения документов).
+
+    Листы (соответствуют UI):
+    1) «Сводка» — метаданные A/B и счётчики: пары A<->B, орфография, регионализмы;
+    2) «Найденные пары» — только пары A<->B (обе стороны заполнены) + контексты;
+    3) «Орфография» — детерминированные пары ß<->ss (вне LLM);
+    4) «Регионализмы» — без дублей: LLM + опциональный словарный слой БД;
+    5) «Общая и уникальная лексика» — без безбуквенного шума.
+
+    llm_items может быть списком элементов (kind lexical_pair/regional_word)
+    либо словарём {"pairs": [...], "regionalisms": [...]}.
+    Пустые списки не роняют экспорт: лист создаётся с одними заголовками.
+    """
+    compare_res = compare_res or {}
+    buffer = io.BytesIO()
+
+    with pd.ExcelWriter(buffer, engine="xlsxwriter") as writer:
+        pd.DataFrame(
+            _comparison_summary_rows(compare_res, llm_items),
+            columns=["Показатель", "Значение"],
+        ).to_excel(writer, sheet_name="Сводка", index=False)
+
+        pd.DataFrame(
+            _comparison_pairs_rows(compare_res, llm_items),
+            columns=_COMPARE_LLM_PAIR_COLUMNS,
+        ).to_excel(writer, sheet_name="Найденные пары", index=False)
+
+        pd.DataFrame(
+            _comparison_ortho_rows(compare_res),
+            columns=_COMPARE_ORTHO_COLUMNS,
+        ).to_excel(writer, sheet_name="Орфография", index=False)
+
+        pd.DataFrame(
+            _comparison_regional_rows(compare_res, llm_items),
+            columns=_COMPARE_REGIONAL_COLUMNS,
+        ).to_excel(writer, sheet_name="Регионализмы", index=False)
+
+        pd.DataFrame(
+            _comparison_vocabulary_rows(compare_res),
+            columns=_COMPARE_VOCABULARY_COLUMNS,
+        ).to_excel(writer, sheet_name="Общая и уникальная лексика", index=False)
 
     return buffer.getvalue()
