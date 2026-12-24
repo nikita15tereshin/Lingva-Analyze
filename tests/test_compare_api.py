@@ -16,7 +16,10 @@ from src.db.models import Base, DictionaryEntry, RegionalWord
 from src.query.compare import compare_documents
 from src.query.export import export_comparison_xlsx
 
-_COMPARISON_SHEETS = {"Сводка", "Найденные пары", "Регионализмы", "Общая и уникальная лексика"}
+_COMPARISON_SHEETS = {
+    "Сводка", "Найденные пары", "Орфография", "Регионализмы",
+    "Общая и уникальная лексика",
+}
 
 
 @pytest.fixture()
@@ -274,6 +277,110 @@ def test_export_comparison_xlsx_cleans_soft_hyphens_and_symbol_noise():
     assert "Ein Satz mit Wechsel. | Zweiter Kontext." in strings
     assert "§" not in strings
     assert "•" not in strings
+
+
+def test_export_comparison_xlsx_structure_matches_ui():
+    """Новая структура книги: 5 листов, пары без пустых сторон, орфография, шум."""
+    from openpyxl import load_workbook
+
+    res = {
+        "doc_a": {"filename": "A.pdf", "country": "DE", "external_code": "DE-01"},
+        "doc_b": {"filename": "B.pdf", "country": "CH", "external_code": "CH-01"},
+        "shared_total": 5,
+        "unique_a_total": 3,
+        "unique_b_total": 4,
+        "shared_vocabulary": [
+            {"lemma": "Straftat", "freq_a": 2, "freq_b": 3,
+             "word_forms_a": ["Straftat"], "word_forms_b": ["Straftat"]},
+            {"lemma": "3", "freq_a": 1, "freq_b": 2},
+            {"lemma": "x", "freq_a": 1, "freq_b": 1},
+            {"lemma": "%", "freq_a": 1, "freq_b": 1},
+            {"lemma": ".", "freq_a": 1, "freq_b": 1},
+        ],
+        "unique_a_regional": [
+            {"lemma": "Marille", "region": "AT", "meaning": "Aprikose",
+             "contexts": ["Ein Satz mit Marille."]},
+        ],
+        "unique_b_regional": [
+            {"lemma": "Billett", "region": "CH", "meaning": "Fahrkarte",
+             "contexts": []},
+        ],
+        "semantic_candidates": {
+            "orthographic": [
+                {"word_a": "Straße", "word_b": "Strasse",
+                 "confidence": "ORTHOGRAPHIC"},
+            ],
+            "llm_pool": [],
+        },
+    }
+    llm_items = [
+        {
+            "lemma_a": "Verstoß", "lemma_b": "Widerhandlung", "kind": "lexical_pair",
+            "relation_type": "functional_equivalent", "concept": "нарушение",
+            "meaning": "нарушение нормы", "confidence": 0.95, "comment": "пара",
+            "context_a": "A context", "context_b": "B context",
+        },
+        {
+            "lemma_a": "", "lemma_b": "NurB", "kind": "lexical_pair",
+            "relation_type": "lexical_equivalent",
+        },
+        {
+            "side": "B", "lemma": "BetmG", "lemma_a": "", "lemma_b": "BetmG",
+            "country": "CH", "kind": "regional_word",
+            "meaning": "Betäubungsmittelgesetz", "confidence": 1.0, "comment": "CH",
+        },
+    ]
+    data = export_comparison_xlsx(res, llm_items=llm_items)
+    wb = load_workbook(io.BytesIO(data))
+    assert wb.sheetnames == [
+        "Сводка", "Найденные пары", "Орфография", "Регионализмы",
+        "Общая и уникальная лексика",
+    ]
+
+    def _rows(sheet: str):
+        values = list(wb[sheet].iter_rows(values_only=True))
+        headers = list(values[0])
+        return headers, [dict(zip(headers, row)) for row in values[1:]]
+
+    pair_headers, pairs = _rows("Найденные пары")
+    assert pair_headers == [
+        "lemma_a", "lemma_b", "relation_type", "concept", "meaning",
+        "confidence", "comment", "context_a", "context_b",
+    ]
+    assert len(pairs) == 1
+    assert pairs[0]["lemma_a"] == "Verstoß"
+    assert pairs[0]["lemma_b"] == "Widerhandlung"
+    assert pairs[0]["relation_type"] == "functional_equivalent"
+    assert all(row["lemma_a"] not in (None, "") and row["lemma_b"] not in (None, "")
+               for row in pairs)
+
+    ortho_headers, ortho = _rows("Орфография")
+    assert ortho_headers == ["word_a", "word_b", "confidence"]
+    assert {"word_a": "Straße", "word_b": "Strasse",
+            "confidence": "ORTHOGRAPHIC"} in ortho
+
+    reg_headers, regional = _rows("Регионализмы")
+    assert reg_headers == ["side", "country", "lemma", "meaning",
+                           "confidence", "contexts"]
+    keys = [(row["side"], row["lemma"]) for row in regional]
+    assert len(keys) == len(set(keys))  # без дублей
+    assert ("A", "Marille") in keys
+    assert ("B", "Billett") in keys
+    assert ("B", "BetmG") in keys
+    assert all(row["lemma"] for row in regional)
+
+    vocab_headers, vocab = _rows("Общая и уникальная лексика")
+    lemmas = {row["lemma"] for row in vocab}
+    assert "Straftat" in lemmas
+    assert not ({"3", "x", "%", "."} & lemmas)
+
+    _, summary = _rows("Сводка")
+    summary_map = {row["Показатель"]: row["Значение"] for row in summary}
+    assert summary_map["Пар A ↔ B"] == 1
+    assert summary_map["Орфографических пар (ß ↔ ss)"] == 1
+    assert summary_map["Регионализмов A"] == 1
+    assert summary_map["Регионализмов B"] == 2
+    assert summary_map["Регионализмов всего"] == 3
 
 
 def test_api_compare_endpoint(db_session, monkeypatch):

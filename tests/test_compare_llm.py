@@ -264,3 +264,56 @@ def test_save_skips_unconfirmed_region_review_items(db):
     )
     assert second["regional_dictionary"] == 1
     assert db.query(RegionalWord).count() == 1
+
+
+def test_region_review_reason_side_aware():
+    ok = {"side": "B", "lemma": "BetmG", "country": "CH", "kind": "regional_word"}
+    assert compare_llm.region_review_reason(ok, "DE", "CH") is None
+
+    mismatch = {"side": "B", "lemma": "BetmG", "country": "AT",
+                "kind": "regional_word"}
+    reason = compare_llm.region_review_reason(mismatch, "DE", "CH")
+    assert reason is not None
+    assert compare_llm.REGION_REVIEW_FLAG in reason
+    assert "документа B (CH)" in reason
+
+    empty = {"side": "A", "lemma": "", "country": "DE", "kind": "regional_word"}
+    reason_empty = compare_llm.region_review_reason(empty, "DE", "CH")
+    assert reason_empty is not None and "lemma пуст" in reason_empty
+
+
+def test_save_discovery_items_maps_regions_and_saves_regionalisms(db):
+    items = [
+        {
+            "lemma_a": "Verstoß", "lemma_b": "Widerhandlung", "kind": "lexical_pair",
+            "relation_type": "functional_equivalent", "concept": "нарушение",
+            "meaning": "нарушение нормы", "confidence": 0.95, "comment": "DE/CH",
+        },
+        {
+            "side": "B", "lemma": "BetmG", "lemma_a": "", "lemma_b": "BetmG",
+            "country": "CH", "kind": "regional_word",
+            "meaning": "Betäubungsmittelgesetz", "confidence": 1.0, "comment": "CH",
+        },
+        {
+            "side": "A", "lemma": "SKiD", "lemma_a": "SKiD", "lemma_b": "",
+            "country": "DE", "kind": "regional_word",
+            "meaning": "Sicherheit und Kriminalität in Deutschland",
+            "confidence": 1.0, "comment": "DE",
+        },
+    ]
+    saved = compare_llm.save_verified_compare_items(
+        db, items, country_a="DE", country_b="CH",
+    )
+    assert saved["lexical_pairs"] == 1
+    assert saved["regional_dictionary"] == 1  # только CH BetmG (DE не в regional_dictionary)
+    assert saved["comparison_results"] == 3
+
+    pair = db.query(LexicalPair).one()
+    assert pair.de_word == "Verstoß"
+    assert pair.ch_word == "Widerhandlung"
+    assert pair.at_word is None
+
+    regional = db.query(RegionalWord).one()
+    assert regional.lemma == "BetmG"
+    assert regional.region == "CH"
+    assert regional.standard_de == "Betäubungsmittelgesetz"

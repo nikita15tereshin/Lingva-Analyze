@@ -157,45 +157,77 @@ def _clean_contexts(contexts: object) -> list[str]:
 
 
 def _clean_forms(forms: object) -> list[str]:
-    """Исходные словоформы без мягких переносов; чисто символьные формы отброшены."""
+    """Исходные словоформы без мягких переносов; шумовые формы отброшены."""
     cleaned: list[str] = []
     for form in forms or []:
         text = _clean_text(form)
-        if text and _has_word_char(text) and text not in cleaned:
+        if text and not _is_noise_report_lemma(text) and text not in cleaned:
             cleaned.append(text)
     return cleaned
 
 
-# Колонки листа «Найденные пары»: подтверждённые LLM-пары либо пул кандидатов.
+# Лист «Найденные пары»: только пары A <-> B (без пустых сторон).
 _COMPARE_LLM_PAIR_COLUMNS = [
-    "lemma_a", "lemma_b", "kind", "concept", "country", "meaning",
-    "confidence", "comment",
+    "lemma_a", "lemma_b", "relation_type", "concept", "meaning",
+    "confidence", "comment", "context_a", "context_b",
 ]
-_COMPARE_POOL_PAIR_COLUMNS = [
-    "word_a", "word_b", "confidence", "cos", "source", "context_a", "context_b",
-]
+# Лист «Орфография»: детерминированные пары ß <-> ss.
+_COMPARE_ORTHO_COLUMNS = ["word_a", "word_b", "confidence"]
+# Лист «Регионализмы»: одиночные термины (side A/B).
 _COMPARE_REGIONAL_COLUMNS = [
-    "side", "lemma", "word_forms", "region", "meaning", "contexts",
+    "side", "country", "lemma", "meaning", "confidence", "contexts",
 ]
 _COMPARE_VOCABULARY_COLUMNS = [
     "type", "lemma", "word_forms", "freq_a", "freq_b",
 ]
 
+_LEMMA_EDGE_RE = re.compile(r"^[^0-9A-Za-zÄÖÜäöüß]+|[^0-9A-Za-zÄÖÜäöüß]+$")
 
-def _comparison_summary_rows(
-    compare_res: dict, llm_items: list[dict] | None,
-) -> list[dict]:
-    """Строки листа «Сводка»: метаданные документов и счётчики отчёта."""
+
+def _is_noise_report_lemma(value: object) -> bool:
+    """Шум для отчёта: без букв, одиночный символ/цифры/пунктуация."""
+    text = _clean_text(value).replace("\u200b", "")
+    cleaned = _LEMMA_EDGE_RE.sub("", text).strip("-").strip()
+    if not cleaned:
+        return True
+    if not any(ch.isalpha() for ch in cleaned):
+        return True
+    return len(cleaned) == 1
+
+
+def _split_llm_items(llm_items) -> tuple[list[dict], list[dict]]:
+    """Разделить элементы LLM на пары A<->B и одиночные регионализмы."""
+    if isinstance(llm_items, dict):
+        pairs = [x for x in (llm_items.get("pairs") or []) if isinstance(x, dict)]
+        regional = [
+            x for x in (llm_items.get("regionalisms") or []) if isinstance(x, dict)
+        ]
+        return pairs, regional
+    pairs: list[dict] = []
+    regional: list[dict] = []
+    for item in llm_items or []:
+        if not isinstance(item, dict):
+            continue
+        kind = (item.get("kind") or "").strip()
+        if kind == "regional_word":
+            regional.append(item)
+        elif kind == "lexical_pair":
+            pairs.append(item)
+        elif kind != "other":
+            if _clean_text(item.get("lemma_a")) and _clean_text(item.get("lemma_b")):
+                pairs.append(item)
+    return pairs, regional
+
+
+def _comparison_summary_rows(compare_res: dict, llm_items) -> list[dict]:
+    """Строки листа «Сводка»: метаданные документов и актуальные счётчики."""
     doc_a = compare_res.get("doc_a") or {}
     doc_b = compare_res.get("doc_b") or {}
-    regional_a = len(compare_res.get("unique_a_regional") or [])
-    regional_b = len(compare_res.get("unique_b_regional") or [])
-    confirmed_pairs = sum(
-        1
-        for item in (llm_items or [])
-        if isinstance(item, dict)
-        and (item.get("kind") or "").strip() != "other"
-    )
+    pairs_rows = _comparison_pairs_rows(compare_res, llm_items)
+    ortho_rows = _comparison_ortho_rows(compare_res)
+    regional_rows = _comparison_regional_rows(compare_res, llm_items)
+    regional_a = sum(1 for row in regional_rows if row.get("side") == "A")
+    regional_b = sum(1 for row in regional_rows if row.get("side") == "B")
     rows = [
         ("Файл A", doc_a.get("filename") or ""),
         ("Страна A", doc_a.get("country") or ""),
@@ -206,79 +238,152 @@ def _comparison_summary_rows(
         ("Общих лемм", int(compare_res.get("shared_total") or 0)),
         ("Уникальных лемм A", int(compare_res.get("unique_a_total") or 0)),
         ("Уникальных лемм B", int(compare_res.get("unique_b_total") or 0)),
+        ("Пар A ↔ B", len(pairs_rows)),
+        ("Орфографических пар (ß ↔ ss)", len(ortho_rows)),
         ("Регионализмов A", regional_a),
         ("Регионализмов B", regional_b),
-        ("Регионализмов всего", regional_a + regional_b),
-        ("Подтверждённых LLM-пар", confirmed_pairs),
+        ("Регионализмов всего", len(regional_rows)),
     ]
     return [{"Показатель": name, "Значение": value} for name, value in rows]
 
 
-def _comparison_pairs_rows(
-    compare_res: dict, llm_items: list[dict] | None,
-) -> list[dict]:
-    """Строки листа «Найденные пары».
+def _comparison_pairs_rows(compare_res: dict, llm_items) -> list[dict]:
+    """Строки листа «Найденные пары»: только пары A <-> B с обеими сторонами.
 
-    Если llm_items переданы — подтверждённые LLM пары (kind != "other").
-    Иначе — кандидаты из semantic_candidates.llm_pool (vector_pair/rare_probe).
+    Если llm_items переданы — подтверждённые LLM-пары (kind == lexical_pair и
+    обе леммы непустые). Иначе — детерминированные словарные пары из
+    semantic_candidates.llm_pool (опциональный слой БД).
     """
+    rows: list[dict] = []
     if llm_items is not None:
-        return [
-            {
-                "lemma_a": item.get("lemma_a") or "",
-                "lemma_b": item.get("lemma_b") or "",
-                "kind": item.get("kind") or "",
-                "concept": item.get("concept") or "",
-                "country": item.get("country") or "",
-                "meaning": item.get("meaning") or "",
+        pairs, _ = _split_llm_items(llm_items)
+        for item in pairs:
+            lemma_a = _clean_text(item.get("lemma_a"))
+            lemma_b = _clean_text(item.get("lemma_b"))
+            if not lemma_a or not lemma_b:
+                continue  # в паре обязательны обе стороны
+            rows.append({
+                "lemma_a": lemma_a,
+                "lemma_b": lemma_b,
+                "relation_type": item.get("relation_type") or "",
+                "concept": _clean_text(item.get("concept")),
+                "meaning": _clean_text(item.get("meaning")),
                 "confidence": item.get("confidence", ""),
-                "comment": item.get("comment") or "",
-            }
-            for item in llm_items
-            if isinstance(item, dict)
-            and (item.get("kind") or "").strip() != "other"
-        ]
+                "comment": _clean_text(item.get("comment")),
+                "context_a": _clean_text(item.get("context_a")),
+                "context_b": _clean_text(item.get("context_b")),
+            })
+        return rows
 
     sem = compare_res.get("semantic_candidates") or {}
-    rows: list[dict] = []
     for item in sem.get("llm_pool") or []:
         if not isinstance(item, dict):
             continue
         kind = (item.get("kind") or "").strip()
         if kind == "rare_probe":
-            # Как в build_candidate_payload: word -> word_a, nearest_in_a -> word_b
             word_a = item.get("word") or ""
             word_b = item.get("nearest_in_a") or ""
         else:
             word_a = item.get("word_a") or ""
             word_b = item.get("word_b") or ""
+        lemma_a = _clean_text(word_a)
+        lemma_b = _clean_text(word_b)
+        if not lemma_a or not lemma_b:
+            continue
         rows.append({
-            "word_a": word_a,
-            "word_b": word_b,
+            "lemma_a": lemma_a,
+            "lemma_b": lemma_b,
+            "relation_type": "dictionary_equivalent",
+            "concept": _clean_text(item.get("concept")),
+            "meaning": _clean_text(item.get("meaning")),
             "confidence": item.get("confidence", ""),
-            "cos": item.get("cos", ""),
-            "source": item.get("source") or kind,
-            "context_a": _clean_text(item.get("context_a") or item.get("context") or ""),
-            "context_b": _clean_text(item.get("context_b") or ""),
+            "comment": _clean_text(item.get("comment")),
+            "context_a": _clean_text(item.get("context_a") or item.get("context")),
+            "context_b": _clean_text(item.get("context_b")),
         })
     return rows
 
 
-def _comparison_regional_rows(compare_res: dict) -> list[dict]:
-    """Строки листа «Регионализмы»: unique_a_regional + unique_b_regional."""
+def _comparison_ortho_rows(compare_res: dict) -> list[dict]:
+    """Строки листа «Орфография»: детерминированные пары ß <-> ss."""
+    sem = compare_res.get("semantic_candidates") or {}
     rows: list[dict] = []
+    for item in sem.get("orthographic") or []:
+        if not isinstance(item, dict):
+            continue
+        word_a = _clean_text(item.get("word_a"))
+        word_b = _clean_text(item.get("word_b"))
+        if not word_a or not word_b:
+            continue
+        rows.append({
+            "word_a": word_a,
+            "word_b": word_b,
+            "confidence": item.get("confidence") or "ORTHOGRAPHIC",
+        })
+    return rows
+
+
+def _comparison_regional_rows(compare_res: dict, llm_items) -> list[dict]:
+    """Объединённый без дублей список регионализмов (LLM + словарный слой БД)."""
+    rows: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _add(side: str, country: str, lemma: str, meaning: str,
+             confidence, contexts: list[str]) -> None:
+        if side not in ("A", "B") or not lemma or _is_noise_report_lemma(lemma):
+            return
+        key = (side, lemma.lower())
+        if key in seen:
+            return
+        seen.add(key)
+        rows.append({
+            "side": side,
+            "country": country or "",
+            "lemma": lemma,
+            "meaning": meaning,
+            "confidence": confidence,
+            "contexts": " | ".join(_clean_contexts(contexts)),
+        })
+
+    # 1) LLM-регионализмы (приоритет)
+    if llm_items is not None:
+        _, regional_items = _split_llm_items(llm_items)
+        for item in regional_items:
+            side = str(item.get("side") or "").strip().upper()
+            if side not in ("A", "B"):
+                side = "A" if _clean_text(item.get("lemma_a")) else "B"
+            lemma = _clean_text(
+                item.get("lemma") or item.get("lemma_a") or item.get("lemma_b")
+            )
+            contexts: list[str] = []
+            if item.get("context"):
+                contexts.append(item.get("context"))
+            if side == "A" and item.get("context_a"):
+                contexts.append(item.get("context_a"))
+            if side == "B" and item.get("context_b"):
+                contexts.append(item.get("context_b"))
+            _add(
+                side,
+                str(item.get("country") or "").strip().upper(),
+                lemma,
+                _clean_text(item.get("meaning")),
+                item.get("confidence", ""),
+                contexts,
+            )
+
+    # 2) Опциональный словарный слой БД (unique_*_regional)
     for side, key in (("A", "unique_a_regional"), ("B", "unique_b_regional")):
         for item in compare_res.get(key) or []:
             if not isinstance(item, dict):
                 continue
-            rows.append({
-                "side": side,
-                "lemma": _clean_text(item.get("lemma")),
-                "word_forms": ", ".join(_clean_forms(item.get("word_forms"))),
-                "region": item.get("region") or "",
-                "meaning": _clean_text(item.get("meaning")),
-                "contexts": " | ".join(_clean_contexts(item.get("contexts"))),
-            })
+            _add(
+                side,
+                item.get("region") or "",
+                _clean_text(item.get("lemma")),
+                _clean_text(item.get("meaning")),
+                "dictionary",
+                list(item.get("contexts") or []),
+            )
     return rows
 
 
@@ -293,7 +398,7 @@ def _comparison_vocabulary_rows(compare_res: dict) -> list[dict]:
         if not isinstance(item, dict):
             continue
         lemma = _clean_text(item.get("lemma"))
-        if not _has_word_char(lemma):
+        if _is_noise_report_lemma(lemma):
             continue
         forms = _clean_forms(
             list(item.get("word_forms_a") or []) + list(item.get("word_forms_b") or [])
@@ -310,7 +415,7 @@ def _comparison_vocabulary_rows(compare_res: dict) -> list[dict]:
             if not isinstance(item, dict):
                 continue
             lemma = _clean_text(item.get("lemma"))
-            if not _has_word_char(lemma):
+            if _is_noise_report_lemma(lemma):
                 continue
             freq = item.get("freq", 0)
             rows.append({
@@ -323,17 +428,18 @@ def _comparison_vocabulary_rows(compare_res: dict) -> list[dict]:
     return rows
 
 
-def export_comparison_xlsx(compare_res: dict, llm_items: list[dict] | None = None) -> bytes:
+def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
     """Книга XLSX по результату compare_documents() (отчёт сравнения документов).
 
-    Листы:
-    1) «Сводка» — метаданные документов A/B, число общих/уникальных лемм,
-       найденных регионализмов и подтверждённых LLM-пар;
-    2) «Найденные пары» — подтверждённые LLM-пары (если llm_items переданы,
-       kind != "other") либо кандидаты semantic_candidates.llm_pool;
-    3) «Регионализмы» — unique_a_regional + unique_b_regional (side = A/B);
-    4) «Общая и уникальная лексика» — shared_vocabulary + сэмплы уникальной.
+    Листы (соответствуют UI):
+    1) «Сводка» — метаданные A/B и счётчики: пары A<->B, орфография, регионализмы;
+    2) «Найденные пары» — только пары A<->B (обе стороны заполнены) + контексты;
+    3) «Орфография» — детерминированные пары ß<->ss (вне LLM);
+    4) «Регионализмы» — без дублей: LLM + опциональный словарный слой БД;
+    5) «Общая и уникальная лексика» — без безбуквенного шума.
 
+    llm_items может быть списком элементов (kind lexical_pair/regional_word)
+    либо словарём {"pairs": [...], "regionalisms": [...]}.
     Пустые списки не роняют экспорт: лист создаётся с одними заголовками.
     """
     compare_res = compare_res or {}
@@ -345,17 +451,18 @@ def export_comparison_xlsx(compare_res: dict, llm_items: list[dict] | None = Non
             columns=["Показатель", "Значение"],
         ).to_excel(writer, sheet_name="Сводка", index=False)
 
-        pair_columns = (
-            _COMPARE_LLM_PAIR_COLUMNS if llm_items is not None
-            else _COMPARE_POOL_PAIR_COLUMNS
-        )
         pd.DataFrame(
             _comparison_pairs_rows(compare_res, llm_items),
-            columns=pair_columns,
+            columns=_COMPARE_LLM_PAIR_COLUMNS,
         ).to_excel(writer, sheet_name="Найденные пары", index=False)
 
         pd.DataFrame(
-            _comparison_regional_rows(compare_res),
+            _comparison_ortho_rows(compare_res),
+            columns=_COMPARE_ORTHO_COLUMNS,
+        ).to_excel(writer, sheet_name="Орфография", index=False)
+
+        pd.DataFrame(
+            _comparison_regional_rows(compare_res, llm_items),
             columns=_COMPARE_REGIONAL_COLUMNS,
         ).to_excel(writer, sheet_name="Регионализмы", index=False)
 

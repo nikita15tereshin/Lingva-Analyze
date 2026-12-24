@@ -41,9 +41,29 @@ def region_review_reason(
         return None
     if (item.get("kind") or "").strip() != "regional_word":
         return None
+    country = (item.get("country") or "").strip().upper()
+    side = str(item.get("side") or "").strip().upper()
+    if side in ("A", "B"):
+        # Новый Discovery-контур: регионализм односторонний (side A/B),
+        # проверяем страну стороны и наличие самой леммы.
+        lemma = _clean_term(
+            item.get("lemma") or item.get("lemma_a") or item.get("lemma_b") or ""
+        )
+        reasons: list[str] = []
+        if not lemma:
+            reasons.append("lemma пуст")
+        if country in _REGIONAL_SIDES:
+            doc_country = (country_a if side == "A" else country_b) or ""
+            doc_country = doc_country.strip().upper()
+            if lemma and doc_country and country != doc_country:
+                reasons.append(
+                    f"регион {country} ≠ страна документа {side} ({doc_country})"
+                )
+        if not reasons:
+            return None
+        return f"{REGION_REVIEW_FLAG}: " + "; ".join(reasons)
     lemma_a = _clean_term(item.get("lemma_a") or "")
     lemma_b = _clean_term(item.get("lemma_b") or "")
-    country = (item.get("country") or "").strip().upper()
     reasons: list[str] = []
     if not lemma_a:
         reasons.append("lemma_a пуст")
@@ -231,13 +251,35 @@ def save_verified_compare_items(
         saved["comparison_results"] += 1
 
         if kind == "lexical_pair":
-            de_w = it.get("de_word") or la or None
-            at_w = it.get("at_word") or lb or None
-            ch_w = it.get("ch_word") or None
+            has_explicit = any(
+                it.get(key) for key in ("de_word", "at_word", "ch_word")
+            )
+            if has_explicit:
+                de_w = it.get("de_word") or la or None
+                at_w = it.get("at_word") or lb or None
+                ch_w = it.get("ch_word") or None
+            else:
+                # Новый контур: пара A <-> B, регион каждого члена берём из
+                # стран документов (country_a / country_b).
+                ca = (country_a or "").strip().upper()
+                cb = (country_b or "").strip().upper()
+                de_w = at_w = ch_w = None
+                for doc_country, word in ((ca, la), (cb, lb)):
+                    if not word:
+                        continue
+                    if doc_country == "DE":
+                        de_w = word
+                    elif doc_country == "AT":
+                        at_w = word
+                    elif doc_country == "CH":
+                        ch_w = word
+                if not any((de_w, at_w, ch_w)):
+                    de_w, at_w = la or None, lb or None
             dup = db.query(LexicalPair).filter(
                 LexicalPair.concept == concept,
                 LexicalPair.de_word == de_w,
                 LexicalPair.at_word == at_w,
+                LexicalPair.ch_word == ch_w,
             ).first()
             if not dup:
                 db.add(
@@ -272,10 +314,10 @@ def save_verified_compare_items(
                     saved["semantic_shifts"] += 1
 
         elif kind == "regional_word" and country in ("AT", "CH"):
-            w = la or lb
-            # Сомнительная региональная привязка (пустой lemma_a или регион не
-            # совпадает со страной документа) не попадает в словарь без явного
-            # подтверждения: item["region_confirmed"] is True.
+            w = _clean_term(it.get("lemma") or la or lb)
+            # Сомнительная региональная привязка (пустая лемма или регион не
+            # совпадает со страной документа стороны) не попадает в словарь без
+            # явного подтверждения: item["region_confirmed"] is True.
             review = region_review_reason(it, country_a, country_b)
             if review and not bool(it.get("region_confirmed")):
                 continue
@@ -372,6 +414,8 @@ def _normalize_discovery_result(parsed: dict) -> dict:
         lb = _clean_term(item.get("lemma_b") or "")
         if not la or not lb:
             continue
+        if la.lower() == lb.lower():
+            continue  # различие только по регистру — не пара A<->B
         try:
             conf = float(item.get("confidence", 0.5))
         except (TypeError, ValueError):
@@ -422,14 +466,20 @@ def _discovery_prompt(payload: dict) -> str:
         f"документ B — страна {payload.get('country_b') or 'не указана'}.",
         "Ниже два очищенных списка дистинктивных терминов: terms_a (только A) и terms_b (только B).",
         "",
-        "Задача A (pairs): найди эквиваленты между A и B. Правила:",
+        "Задача A (pairs): найди эквиваленты между A и B. ВАЖНО: нужна ПОЛНОТА (recall) — "
+        "не ограничивайся 4-5 примерами, вытащи ВСЕ правдоподобные лексические, юридические "
+        "и ведомственные эквиваленты между списком A и списком B. Правила:",
         "- lemma_a строго из terms_a, lemma_b строго из terms_b (точное написание из списка);",
-        "- разрешены аббревиатуры и разные части речи (например, существительное и прилагательное);",
-        f"- relation_type строго из {list(_DISCOVERY_RELATION_TYPES)};",
+        "- разрешены и приветствуются аббревиатуры и разные части речи "
+        "(например, существительное и прилагательное: Tatverdächtiger ~ beschuldigt);",
+        f"- relation_type строго из {list(_DISCOVERY_RELATION_TYPES)}: "
+        "lexical_equivalent — прямые синонимы/переводные эквиваленты; "
+        "functional_equivalent — близкие по функции/роли понятия или ведомства;",
         "- поля: lemma_a, lemma_b, relation_type, concept, meaning, confidence (0..1), comment.",
         "",
-        "Задача B (regionalisms): найди характерные региональные слова документа A и B, "
-        "не имеющие прямой пары во втором документе.",
+        "Задача B (regionalisms): найди ВСЕ характерные региональные/страновые слова и "
+        "аббревиатуры документа A и B, не имеющие прямой пары во втором документе "
+        "(например, швейцарские законы BetmG, AIG; немецкие ведомственные термины).",
         "- side: 'A' или 'B'; lemma строго из списка соответствующей стороны;",
         "- country: DE | AT | CH; meaning — немецкий эквивалент; confidence (0..1); comment.",
         "",
@@ -487,6 +537,8 @@ def ground_discovered_items(
         real_b = map_b.get(_clean_term(item.get("lemma_b") or "").lower())
         if not real_a or not real_b:
             continue
+        if real_a.lower() == real_b.lower():
+            continue  # различие только по регистру (например, POLIZEILICHE)
         ctx_a = _ctx_for(contexts_a, real_a)
         ctx_b = _ctx_for(contexts_b, real_b)
         grounded_pairs.append({
@@ -600,7 +652,13 @@ def _verification_prompt(batch: list[dict]) -> str:
         "Ты проверяешь кандидатов на лексическую эквивалентность и регионализмы "
         "по немецкоязычным документам (DE, AT, CH).",
         "Для каждого элемента даны реальные контексты из документов (до 2 предложений на сторону).",
-        "Подтверди эквивалентность/региональную принадлежность; сомнительные и ложные помечай verified=false.",
+        "Нужна ТОЧНОСТЬ (precision): подтверждай только реальную эквивалентность "
+        "или корректную региональную принадлежность, сомнительные и ложные помечай verified=false.",
+        "Для relation_type=functional_equivalent ведомства/институты должны совпадать "
+        "по основному профилю и мандату, а не только по роли «издатель данного отчёта» "
+        "(например, полицейское ведомство BKA ≠ статистическое ведомство BFS).",
+        "Для regionalisms проверяй, что country соответствует документу стороны и что "
+        "термин действительно характерен для этой страны/региона.",
         "Верни ТОЛЬКО JSON-объект без пояснений:",
         '{"items": [{"id": int, "verified": bool, "confidence": float, "comment": str}]}',
         "items: " + json.dumps(batch, ensure_ascii=False),

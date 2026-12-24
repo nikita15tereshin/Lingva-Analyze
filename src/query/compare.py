@@ -39,8 +39,8 @@ _MAX_UNIQUE_PER_SIDE = 400
 # Обрезка контекста промпта (символов) перед эмбеддингом: длинные контексты
 # кодируются в разы дольше, а на ранжирование почти не влияют.
 _CONTEXT_MAX_CHARS = 250
-# Дистинктивные термины для LLM-контура (топ-N на сторону, 150-180).
-_DISTINCTIVE_LIMIT_PER_SIDE = 160
+# Дистинктивные термины для LLM-контура (топ-N на сторону, 260-300).
+_DISTINCTIVE_LIMIT_PER_SIDE = 280
 # Частотная асимметрия: относительная частота в документе >= 5x выше, чем в
 # другом, при абсолютной частоте >= 2 (плюс строго уникальные freq_other == 0).
 _ASYMMETRY_RATIO = 5.0
@@ -357,35 +357,43 @@ def _detect_orthographic_pairs(lemmas_a, lemmas_b) -> list[dict]:
     """Детерминированные орфографические пары ß <-> ss (и умлаут-вариации).
 
     Считаются в Python без LLM/эмбеддера и НЕ попадают в очередь LLM.
-    Если в документе B встречаются оба написания (например, 'groß' и 'gross'),
-    выбирается вариант, отличающийся от написания документа A.
+    Стороны строгие: word_a берётся только из индекса документа A, word_b —
+    только из индекса документа B. Пара считается различительной, только если
+    хотя бы одно из написаний отсутствует во втором документе (иначе, например
+    'dass'/'daß', когда обе формы есть в обоих документах, пара не создаётся).
     """
+    lemmas_a_set = {w for w in (lemmas_a or []) if w and not _is_noise_lemma(w)}
+    lemmas_b_set = {w for w in (lemmas_b or []) if w and not _is_noise_lemma(w)}
+    lower_a = {w.lower() for w in lemmas_a_set}
+    lower_b = {w.lower() for w in lemmas_b_set}
     norm_b: dict[str, list[str]] = {}
-    for word in sorted({w for w in (lemmas_b or []) if w and not _is_noise_lemma(w)}):
+    for word in sorted(lemmas_b_set):
         norm_b.setdefault(normalize_ortho(word), []).append(word)
     pairs: list[dict] = []
     seen: set[frozenset[str]] = set()
-    for word_a in sorted({w for w in (lemmas_a or []) if w and not _is_noise_lemma(w)}):
+    for word_a in sorted(lemmas_a_set):
         candidates = norm_b.get(normalize_ortho(word_a)) or []
-        word_b = next(
-            (w for w in candidates if w.lower() != word_a.lower()), None,
-        )
-        if not word_b:
-            continue
-        key = frozenset({word_a.lower(), word_b.lower()})
-        if key in seen:
-            continue
-        seen.add(key)
-        pairs.append({
-            "kind": "orthographic",
-            "word_a": word_a,
-            "word_b": word_b,
-            "confidence": "ORTHOGRAPHIC",
-            "cos": 1.0,
-            "margin": 0.0,
-            "mutual": True,
-            "source": "orthographic",
-        })
+        for word_b in candidates:
+            if word_b.lower() == word_a.lower():
+                continue
+            # Оба написания уже присутствуют в обоих документах — не различие.
+            if word_b.lower() in lower_a and word_a.lower() in lower_b:
+                continue
+            key = frozenset({word_a.lower(), word_b.lower()})
+            if key in seen:
+                continue
+            seen.add(key)
+            pairs.append({
+                "kind": "orthographic",
+                "word_a": word_a,
+                "word_b": word_b,
+                "confidence": "ORTHOGRAPHIC",
+                "cos": 1.0,
+                "margin": 0.0,
+                "mutual": True,
+                "source": "orthographic",
+            })
+            break
     pairs.sort(key=lambda item: (item["word_a"].lower(), item["word_b"].lower()))
     return pairs
 

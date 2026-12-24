@@ -16,7 +16,6 @@ import os
 import re
 import sys
 import time
-from contextlib import contextmanager
 
 import pandas as pd
 import streamlit as st
@@ -66,9 +65,10 @@ COUNTRY_EDIT_OPTIONS = ["", *COUNTRIES]
 CUSTOM_QUERY_TYPES = ["LEMMA_SET", "LEMMA_AND", "WORD_REGEX", "TEXT_REGEX"]
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 LLM_PAIR_COLUMNS = [
-    "lemma_a", "lemma_b", "kind", "concept", "meaning", "confidence", "comment",
-    "region_check",
+    "lemma_a", "lemma_b", "relation_type", "concept", "meaning", "confidence", "comment",
 ]
+ORTHO_COLUMNS = ["word_a", "word_b", "confidence"]
+REGIONAL_COLUMNS = ["side", "country", "lemma", "meaning", "confidence", "comment"]
 HITS_HTML_LIMIT = 200
 
 _FLASH_LEVELS = {
@@ -358,47 +358,9 @@ class _CompareProgress:
         return max(0.0, (self._total - self._done) / rate)
 
 
-@contextmanager
-def _compare_embedder_mode(fast_mode: bool):
-    """На время сравнения включает быстрый режим (COMPARE_USE_EMBEDDER=0)."""
-    if not fast_mode:
-        yield
-        return
-    previous = os.environ.get("COMPARE_USE_EMBEDDER")
-    os.environ["COMPARE_USE_EMBEDDER"] = "0"
-    try:
-        yield
-    finally:
-        if previous is None:
-            os.environ.pop("COMPARE_USE_EMBEDDER", None)
-        else:
-            os.environ["COMPARE_USE_EMBEDDER"] = previous
-
-
-def _render_fast_mode_control() -> bool:
-    """Чекбокс «быстрый режим» и предупреждение о стоимости векторного скоринга."""
-    fast_mode = st.checkbox(
-        "Быстрый режим (без bge-m3)",
-        value=False,
-        key="compare_fast_mode",
-        help=(
-            "COMPARE_USE_EMBEDDER=0: векторный скоринг отключается и сравнение "
-            "занимает секунды. Пары слов при этом берутся только из словаря "
-            "регионализмов."
-        ),
-    )
-    if fast_mode:
-        st.info(
-            "Быстрый режим: bge-m3 не загружается (COMPARE_USE_EMBEDDER=0), "
-            "сравнение займёт секунды."
-        )
-    else:
-        st.warning(
-            "Векторный скоринг bge-m3 считается на CPU: ~4–5 промптов в секунду. "
-            "Пара документов по 15 страниц — это ~10–15 минут, по 40 страниц — "
-            "~30–40 минут. Включите «Быстрый режим», чтобы сравнить за секунды."
-        )
-    return bool(fast_mode)
+# bge-m3 больше не используется в сравнении: пары ищутся словарь-независимым
+# контуром Discovery (LLM) + детерминированные ß/ss-пары. Чекбокс быстрого
+# режима удалён как мёртвый контрол.
 
 
 
@@ -465,12 +427,12 @@ def _render_llm_controls(prev_res: dict | None) -> tuple[bool, int]:
 
     if prev_res is None:
         # Сравнения ещё не было: лимит терминов на сторону задаётся заранее.
-        max_limit, default_limit = 160, 50
+        max_limit, default_limit = 280, 120
     else:
         discovery = build_discovery_payload(prev_res)
         n_terms = max(len(discovery["terms_a"]), len(discovery["terms_b"]))
-        max_limit = max(1, min(160, n_terms))
-        default_limit = min(50, max_limit)
+        max_limit = max(1, min(280, n_terms))
+        default_limit = min(120, max_limit)
         if n_terms == 0:
             col_lim.info("Кандидатов для LLM-проверки нет — сравнение только по словарю.")
             return True, 0
@@ -495,7 +457,6 @@ def _run_comparison(
     doc_b_id: int,
     use_llm: bool,
     limit: int,
-    fast_mode: bool = False,
 ) -> None:
     """compare_documents + (опционально) LLM-верификация; результат в session_state."""
     bar = st.progress(0.0)
@@ -503,9 +464,8 @@ def _run_comparison(
     status.markdown("⏳ Сравнение запущено: загрузка индекса лексики…")
     progress = _CompareProgress(bar, status)
     try:
-        with _compare_embedder_mode(fast_mode):
-            with SessionLocal() as db:
-                result = compare_documents(db, doc_a_id, doc_b_id, progress=progress)
+        with SessionLocal() as db:
+            result = compare_documents(db, doc_a_id, doc_b_id, progress=progress)
     except Exception as exc:  # noqa: BLE001
         st.error(f"Ошибка сравнения: {exc}")
         return
@@ -538,62 +498,160 @@ def _run_comparison(
     st.session_state["compare_llm_used"] = llm_used
 
 
-def _render_llm_items(
-    llm_items: list[dict],
-    country_a: str | None = None,
-    country_b: str | None = None,
-) -> None:
-    """Подтверждённые LLM пары: фильтр «скрыть kind=other», флаг региона, сохранение."""
-    hide_other = st.checkbox("Скрыть kind=other", value=True, key="compare_hide_other")
-    rows = []
-    flagged = 0
-    for item in llm_items:
+def _split_llm_for_ui(llm_items) -> tuple[list[dict], list[dict]]:
+    """Разделить элементы LLM на пары A<->B (обе стороны) и регионализмы."""
+    pairs: list[dict] = []
+    regional: list[dict] = []
+    for item in llm_items or []:
         if not isinstance(item, dict):
             continue
         kind = (item.get("kind") or "").strip()
-        if hide_other and kind == "other":
-            continue
-        review = region_review_reason(item, country_a, country_b)
-        if review:
-            flagged += 1
-        rows.append({
-            "lemma_a": item.get("lemma_a") or "",
-            "lemma_b": item.get("lemma_b") or "",
-            "kind": kind,
-            "concept": item.get("concept") or "",
-            "meaning": item.get("meaning") or "",
-            "confidence": item.get("confidence", ""),
-            "comment": item.get("comment") or "",
-            "region_check": review or "",
-        })
-    if rows:
-        st.dataframe(
-            pd.DataFrame(rows, columns=LLM_PAIR_COLUMNS),
-            width="stretch",
-            hide_index=True,
-        )
-    elif llm_items:
-        st.info("Все элементы помечены kind=other — снимите фильтр, чтобы их увидеть.")
-    else:
-        st.info("LLM не вернул ни одной пары.")
+        la = (item.get("lemma_a") or "").strip()
+        lb = (item.get("lemma_b") or "").strip()
+        if kind == "regional_word":
+            regional.append(item)
+        elif kind == "lexical_pair" and la and lb:
+            pairs.append(item)
+        elif kind not in ("other", "") and la and lb:
+            pairs.append(item)
+    return pairs, regional
 
+
+def _pair_rows_from_llm(pairs: list[dict]) -> list[dict]:
+    rows: list[dict] = []
+    for it in pairs:
+        la = (it.get("lemma_a") or "").strip()
+        lb = (it.get("lemma_b") or "").strip()
+        if not la or not lb:
+            continue  # в «Пары A ↔ B» только пары с обеими сторонами
+        rows.append({
+            "lemma_a": la,
+            "lemma_b": lb,
+            "relation_type": it.get("relation_type") or "",
+            "concept": it.get("concept") or "",
+            "meaning": it.get("meaning") or "",
+            "confidence": it.get("confidence", ""),
+            "comment": it.get("comment") or "",
+        })
+    return rows
+
+
+def _pair_rows_from_dictionary(res: dict) -> list[dict]:
+    """Опциональный словарный слой БД (когда LLM не запускался)."""
+    sem = res.get("semantic_candidates") or {}
+    rows: list[dict] = []
+    for it in sem.get("llm_pool") or []:
+        if not isinstance(it, dict):
+            continue
+        if (it.get("kind") or "").strip() == "rare_probe":
+            word_a = it.get("word") or ""
+            word_b = it.get("nearest_in_a") or ""
+        else:
+            word_a = it.get("word_a") or ""
+            word_b = it.get("word_b") or ""
+        if not word_a or not word_b:
+            continue
+        rows.append({
+            "lemma_a": word_a,
+            "lemma_b": word_b,
+            "relation_type": "dictionary_equivalent",
+            "concept": it.get("concept") or "",
+            "meaning": it.get("meaning") or "",
+            "confidence": it.get("confidence", ""),
+            "comment": it.get("comment") or "словарь БД",
+        })
+    return rows
+
+
+def _ortho_rows(res: dict) -> list[dict]:
+    sem = res.get("semantic_candidates") or {}
+    rows: list[dict] = []
+    for it in sem.get("orthographic") or []:
+        if not isinstance(it, dict):
+            continue
+        word_a = it.get("word_a") or ""
+        word_b = it.get("word_b") or ""
+        if not word_a or not word_b:
+            continue
+        rows.append({
+            "word_a": word_a,
+            "word_b": word_b,
+            "confidence": it.get("confidence") or "ORTHOGRAPHIC",
+        })
+    return rows
+
+
+def _regional_rows_for_ui(res: dict, llm_regional: list[dict]) -> list[dict]:
+    """Регионализмы: LLM + словарный слой БД, без дублей, с side/country."""
+    rows: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _add(side: str, country: str, lemma: str, meaning: str,
+             confidence, comment: str) -> None:
+        lemma = (lemma or "").strip()
+        if side not in ("A", "B") or not lemma:
+            return
+        key = (side, lemma.lower())
+        if key in seen:
+            return
+        seen.add(key)
+        rows.append({
+            "side": side,
+            "country": (country or "").strip().upper(),
+            "lemma": lemma,
+            "meaning": meaning or "",
+            "confidence": confidence,
+            "comment": comment or "",
+        })
+
+    for it in llm_regional or []:
+        if not isinstance(it, dict):
+            continue
+        side = str(it.get("side") or "").strip().upper()
+        if side not in ("A", "B"):
+            side = "A" if (it.get("lemma_a") or "").strip() else "B"
+        lemma = it.get("lemma") or it.get("lemma_a") or it.get("lemma_b") or ""
+        _add(side, it.get("country") or "", lemma, it.get("meaning") or "",
+             it.get("confidence", ""), it.get("comment") or "")
+    for side, key in (("A", "unique_a_regional"), ("B", "unique_b_regional")):
+        for it in res.get(key) or []:
+            if not isinstance(it, dict):
+                continue
+            _add(side, it.get("region") or "", it.get("lemma") or "",
+                 it.get("meaning") or "", "dictionary", "словарь БД")
+    return rows
+
+
+def _render_save_block(
+    llm_items: list[dict] | None,
+    country_a: str | None,
+    country_b: str | None,
+) -> None:
+    """Сохранение в словари БД: пары -> lexical_pairs, регионализмы -> regional_dictionary."""
+    st.subheader("Сохранение в словари БД")
+    if not llm_items:
+        st.caption("LLM-результатов нет — сохранять нечего.")
+        return
+    flagged = [
+        it for it in llm_items
+        if isinstance(it, dict) and region_review_reason(it, country_a, country_b)
+    ]
     confirm_flagged = False
     if flagged:
         st.warning(
-            f"Элементов с пометкой «{REGION_REVIEW_FLAG}»: {flagged}. "
-            "Ложный регионализм (например, общенемецкий термин с регионом AT) "
-            "не должен попадать в словарь без проверки."
+            f"Элементов с пометкой «{REGION_REVIEW_FLAG}»: {len(flagged)}. "
+            "Ложный регионализм не должен попадать в словарь без проверки."
         )
         confirm_flagged = st.checkbox(
-            f"Подтверждаю региональную привязку помеченных элементов ({flagged})",
+            f"Подтверждаю региональную привязку помеченных элементов ({len(flagged)})",
             value=False,
             key="compare_confirm_region_review",
         )
-
+    st.caption(
+        "Пары A ↔ B сохраняются в lexical_pairs (регион члена — по стране документа); "
+        "регионализмы — в regional_dictionary (AT/CH; DE-термины идут только в comparison_results)."
+    )
     if st.button("Сохранить найденное в словарь БД", key="compare_save_items"):
-        if not llm_items:
-            st.info("Сохранять нечего: LLM не вернул результатов.")
-            return
         items_to_save: list[dict] = []
         for item in llm_items:
             if not isinstance(item, dict):
@@ -623,68 +681,42 @@ def _render_llm_items(
         )
         if flagged and not confirm_flagged:
             st.info(
-                f"Элементы с пометкой «{REGION_REVIEW_FLAG}» ({flagged}) в словарь "
-                "регионализмов не записаны — подтвердите региональную привязку, "
-                "чтобы сохранить их."
+                f"Элементы с пометкой «{REGION_REVIEW_FLAG}» ({len(flagged)}) в словарь "
+                "регионализмов не записаны — подтвердите региональную привязку."
             )
 
 
-def _render_pool_candidates(res: dict) -> None:
-    """Кандидаты из semantic_candidates.llm_pool (когда LLM не запускался)."""
-    sem = res.get("semantic_candidates") or {}
-    pool = sem.get("llm_pool") or []
-    if not sem.get("embedder_available"):
-        st.caption("Показан опциональный словарный слой; LLM-пары ищутся контуром Discovery.")
-    rows = []
-    for item in pool:
-        if not isinstance(item, dict):
-            continue
-        if (item.get("kind") or "").strip() == "rare_probe":
-            word_a = item.get("word") or ""
-            word_b = item.get("nearest_in_a") or ""
-            context_a = item.get("context") or ""
-        else:
-            word_a = item.get("word_a") or ""
-            word_b = item.get("word_b") or ""
-            context_a = item.get("context_a") or ""
-        rows.append({
-            "word_a": word_a,
-            "word_b": word_b,
-            "confidence": item.get("confidence", ""),
-            "cos": item.get("cos", ""),
-            "source": item.get("source") or item.get("kind") or "",
-            "context_a": context_a,
-            "context_b": item.get("context_b") or "",
-        })
-    if rows:
-        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
-    else:
-        st.info("Кандидаты для LLM-проверки не найдены — словарных пар тоже нет.")
-
-
 def _render_compare_result(res: dict, llm_items, llm_used: bool) -> None:
-    """Метрики, XLSX-отчёт, пары/кандидаты, регионализмы и общая лексика."""
+    """Метрики, XLSX-отчёт и три блока: Пары A↔B, Орфография, Регионализмы."""
     doc_a = res.get("doc_a") or {}
     doc_b = res.get("doc_b") or {}
+    country_a = doc_a.get("country")
+    country_b = doc_b.get("country")
     st.caption(f"A: {doc_a.get('filename') or '—'}  ↔  B: {doc_b.get('filename') or '—'}")
 
-    regional_total = len(res.get("unique_a_regional") or []) + len(
-        res.get("unique_b_regional") or []
-    )
+    llm_pairs: list[dict] = []
+    llm_regional: list[dict] = []
     if llm_used and llm_items is not None:
-        pairs_total = sum(
-            1
-            for item in llm_items
-            if isinstance(item, dict) and (item.get("kind") or "").strip() != "other"
-        )
+        llm_pairs, llm_regional = _split_llm_for_ui(llm_items)
+
+    if llm_used and llm_items is not None:
+        pair_rows = _pair_rows_from_llm(llm_pairs)
     else:
-        pairs_total = len(((res.get("semantic_candidates") or {}).get("llm_pool")) or [])
+        pair_rows = _pair_rows_from_dictionary(res)
+    ortho_rows = _ortho_rows(res)
+    regional_rows = _regional_rows_for_ui(res, llm_regional)
+    reg_a = sum(1 for row in regional_rows if row["side"] == "A")
+    reg_b = sum(1 for row in regional_rows if row["side"] == "B")
 
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Общих лемм", int(res.get("shared_total") or 0))
     m2.metric("Уникальных A", int(res.get("unique_a_total") or 0))
     m3.metric("Уникальных B", int(res.get("unique_b_total") or 0))
-    m4.metric("Найдено пар / регионализмов", f"{pairs_total} / {regional_total}")
+    m4.metric(
+        "Пары A↔B / Орфография / Регионализмы",
+        f"{len(pair_rows)} / {len(ortho_rows)} / {len(regional_rows)} "
+        f"(A {reg_a} · B {reg_b})",
+    )
 
     try:
         report = export_comparison_xlsx(res, llm_items if llm_used else None)
@@ -700,37 +732,46 @@ def _render_compare_result(res: dict, llm_items, llm_used: bool) -> None:
             key="compare_download_xlsx",
         )
 
-    st.subheader("Подтверждённые пары (LLM)")
-    if llm_used and llm_items is not None:
-        _render_llm_items(
-            llm_items, country_a=doc_a.get("country"), country_b=doc_b.get("country")
-        )
-    else:
-        _render_pool_candidates(res)
+    tab_pairs, tab_ortho, tab_regions = st.tabs(
+        ["Пары A ↔ B", "Орфография (ß ↔ ss)", "Регионализмы"]
+    )
+    with tab_pairs:
+        if pair_rows:
+            st.dataframe(
+                pd.DataFrame(pair_rows, columns=LLM_PAIR_COLUMNS),
+                width="stretch",
+                hide_index=True,
+            )
+        else:
+            st.info("Подтверждённых пар A ↔ B не найдено.")
 
-    st.subheader("Регионализмы из словаря")
-    for side, key in (("A", "unique_a_regional"), ("B", "unique_b_regional")):
-        doc_info = doc_a if side == "A" else doc_b
-        items = res.get(key) or []
-        st.markdown(f"**Документ {side}** — {doc_info.get('filename') or '—'}")
-        if not items:
-            st.info("Совпадений со словарём регионализмов не найдено.")
-            continue
-        rows = [
-            {
-                "lemma": item.get("lemma") or "",
-                "word_forms": ", ".join(item.get("word_forms") or []),
-                "region": item.get("region") or "",
-                "meaning": item.get("meaning") or "",
-                "contexts": " | ".join(item.get("contexts") or []),
-            }
-            for item in items
-            if isinstance(item, dict)
-        ]
-        columns = ["lemma", "word_forms", "region", "meaning", "contexts"]
-        st.dataframe(
-            pd.DataFrame(rows, columns=columns), width="stretch", hide_index=True
+    with tab_ortho:
+        st.caption(
+            "Детерминированные пары ß ↔ ss: считаются в Python и в LLM не отправляются."
         )
+        if ortho_rows:
+            st.dataframe(
+                pd.DataFrame(ortho_rows, columns=ORTHO_COLUMNS),
+                width="stretch",
+                hide_index=True,
+            )
+        else:
+            st.info("Орфографических пар не найдено.")
+
+    with tab_regions:
+        for side, doc_info in (("A", doc_a), ("B", doc_b)):
+            side_rows = [row for row in regional_rows if row["side"] == side]
+            st.markdown(f"**Документ {side}** — {doc_info.get('filename') or '—'}")
+            if side_rows:
+                st.dataframe(
+                    pd.DataFrame(side_rows, columns=REGIONAL_COLUMNS),
+                    width="stretch",
+                    hide_index=True,
+                )
+            else:
+                st.info("Регионализмов не найдено.")
+
+    _render_save_block(llm_items if llm_used else None, country_a, country_b)
 
 
 def _render_compare_vocabulary(res: dict) -> None:
@@ -797,7 +838,6 @@ def render_compare_tab(docs: list[dict]) -> None:
 
     prev_res = st.session_state.get("compare_res")
     use_llm, limit = _render_llm_controls(prev_res)
-    fast_mode = _render_fast_mode_control()
 
     if st.button("Сравнить", type="primary", key="compare_run"):
         if doc_a_id == doc_b_id:
@@ -807,7 +847,7 @@ def render_compare_tab(docs: list[dict]) -> None:
             st.session_state.pop("compare_res", None)
             st.session_state.pop("compare_llm_items", None)
             st.session_state.pop("compare_llm_used", None)
-            _run_comparison(doc_a_id, doc_b_id, use_llm, limit, fast_mode=fast_mode)
+            _run_comparison(doc_a_id, doc_b_id, use_llm, limit)
 
     res = st.session_state.get("compare_res")
     if not res:

@@ -248,6 +248,22 @@ def test_ground_discovered_items_drops_hallucinations_and_maps_case():
     assert grounded["regionalisms"][0]["context"] == "Satz B2"
 
 
+def test_grounding_drops_case_only_identical_pair():
+    discovered = {
+        "pairs": [{
+            "lemma_a": "Polizeiliche", "lemma_b": "POLIZEILICHE",
+            "relation_type": "lexical_equivalent", "confidence": 0.9,
+        }],
+        "regionalisms": [],
+    }
+    grounded = compare_llm.ground_discovered_items(
+        discovered,
+        {"Polizeiliche": [(0, 0)]},
+        {"POLIZEILICHE": [(0, 0)]},
+    )
+    assert grounded["pairs"] == []
+
+
 # --- 6. Верификация: батчи и отсев на verified=false ----------------------
 
 def test_verify_grounded_items_batches_and_filters_false():
@@ -302,5 +318,49 @@ def test_seed_defaults_repairs_fedpol_mapping_and_glossary(db):
     assert "fedpol" not in lookup
     assert lookup["nachrichtendienst des bundes"]["region"] == "CH"
     assert lookup["nachrichtendienst des bundes"]["meaning"] == "Verfassungsschutz"
+
+
+# --- 8. Орфография: строгие стороны и исключение общих дублетов -----------
+
+def test_orthographic_pairs_strict_sides_and_exclude_shared_doublets():
+    lemmas_a = {"groß", "dass", "daß", "Straße"}
+    lemmas_b = {"gross", "dass", "daß", "Strasse", "extra_b"}
+    pairs = _detect_orthographic_pairs(lemmas_a, lemmas_b)
+    mapped = {(p["word_a"], p["word_b"]) for p in pairs}
+    assert ("groß", "gross") in mapped
+    assert ("Straße", "Strasse") in mapped
+    # dass/daß есть в обоих документах -> пары нет
+    assert not any({a.lower(), b.lower()} == {"dass", "daß"} for a, b in mapped)
+    # Строгая принадлежность сторон документам
+    assert all(a in lemmas_a for a, _ in mapped)
+    assert all(b in lemmas_b for _, b in mapped)
+    assert all(a != b for a, b in mapped)
+
+
+# --- 9. Окно дистинктивных терминов и промпты recall/precision -------------
+
+def test_distinctive_window_is_260_300():
+    from src.query.compare import _DISTINCTIVE_LIMIT_PER_SIDE
+    assert 260 <= _DISTINCTIVE_LIMIT_PER_SIDE <= 300
+
+
+def test_discovery_prompt_recall_and_verification_precision():
+    discovery = compare_llm._discovery_prompt({
+        "country_a": "DE",
+        "country_b": "CH",
+        "terms_a": ["Bedrohung"],
+        "terms_b": ["Drohung"],
+    })
+    assert "ПОЛНОТА" in discovery
+    assert "recall" in discovery.lower()
+    assert "ВСЕ" in discovery
+    assert "аббревиатуры" in discovery
+
+    verification = compare_llm._verification_prompt([
+        {"id": 0, "type": "pair", "relation_type": "functional_equivalent"},
+    ])
+    assert "ТОЧНОСТЬ" in verification
+    assert "precision" in verification.lower()
+    assert "BKA" in verification and "BFS" in verification
 
 
