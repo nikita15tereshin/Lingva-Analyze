@@ -2,6 +2,8 @@ import os
 
 import spacy
 
+from src.nlp.sanitize import sanitize_text
+
 MODEL_NAME = os.getenv("SPACY_MODEL", "de_core_news_sm")
 DEFAULT_CHUNK_SIZE = 80_000
 
@@ -59,15 +61,23 @@ def process_text(text: str, chunk_size: int = DEFAULT_CHUNK_SIZE) -> dict:
 
     for doc in nlp.pipe(chunks):
         for sentence in doc.sents:
-            tokens_list = [
-                {
-                    "word": token.text,
-                    "lemma": token.lemma_,
-                    "pos": token.pos_,
-                }
-                for token in sentence
-                if not token.is_space
-            ]
+            tokens_list = []
+            for token in sentence:
+                if token.is_space:
+                    continue
+                # Управляющие символы и мягкий перенос из PDF вырезаем до того,
+                # как словоформа/лемма попадет в tokens (uq_tokens_lemma_pos).
+                word = sanitize_text(token.text)
+                lemma = sanitize_text(token.lemma_)
+                if not lemma:
+                    lemma = word
+                if not lemma:
+                    continue  # пустая после очистки строка в tokens не идет
+                tokens_list.append({
+                    "word": word or lemma,
+                    "lemma": lemma,
+                    "pos": sanitize_text(token.pos_) or "_",
+                })
             if tokens_list:
                 result["sentences"].append({
                     "sent_id": sent_id,
