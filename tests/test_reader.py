@@ -103,3 +103,20 @@ def test_read_pdf_strips_page_numbers_and_running_headers():
     assert "1" not in lines and "4" not in lines          # номера страниц убраны
 
 
+def test_extract_pages_and_normalize_splits_pdf_pages():
+    """T6: PDF разбивается на страницы (1-based) для привязки к источнику."""
+    from src.parser.reader import extract_pages_and_normalize
+
+    doc = fitz.open()
+    for i in range(1, 3):
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((50, 100), f"Seiteninhalt Nummer {i}.")
+    pdf_bytes = doc.write()
+    doc.close()
+
+    pages = extract_pages_and_normalize(io.BytesIO(pdf_bytes), "doc.pdf")
+    assert [p for p, _ in pages] == [1, 2]
+    assert "Seiteninhalt Nummer 1." in pages[0][1]
+    assert "Seiteninhalt Nummer 2." in pages[1][1]
+
+

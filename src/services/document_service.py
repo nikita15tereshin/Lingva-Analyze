@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session
-from src.parser.reader import extract_and_normalize
-from src.nlp.processor import process_text
+from src.parser.reader import extract_pages_and_normalize
+from src.nlp.processor import process_pages
 from src.db.crud import create_document, save_nlp_data_to_db
 from src.db.models import Document
 
@@ -22,7 +22,7 @@ def process_and_store_document(
     4. Сохранение предложений, токенов и лексического индекса в БД.
     Возвращает созданный объект Document.
     """
-    text = extract_and_normalize(file_obj, filename)
+    pages = extract_pages_and_normalize(file_obj, filename)
 
     doc = create_document(
         db,
@@ -33,7 +33,7 @@ def process_and_store_document(
         external_code=external_code,
     )
 
-    nlp_data = process_text(text)
+    nlp_data = process_pages(pages)
     save_nlp_data_to_db(db, doc.id, nlp_data)
 
     return doc

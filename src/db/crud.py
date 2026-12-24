@@ -167,6 +167,7 @@ def save_nlp_data_to_db(db: Session, doc_id: int, nlp_data: dict):
             document_id=doc_id,
             sentence_number=sent_data["sent_id"],
             text=" ".join(sanitize_text(t["word"]) for t in sent_data["tokens"]),
+            page=sent_data.get("page"),
         )
         for sent_data in sentences_data
     ]

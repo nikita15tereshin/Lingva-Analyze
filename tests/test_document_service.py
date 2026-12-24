@@ -42,3 +42,24 @@ def test_process_and_store_document_txt(db_session):
 
     index_rows = db_session.query(LexicalIndex).join(Sentence).filter(Sentence.document_id == doc.id).all()
     assert len(index_rows) > 0
+
+
+def test_process_and_store_document_page_per_pdf_sentence(db_session):
+    """T6: номер страницы PDF прокидывается в Sentence.page."""
+    import fitz
+
+    doc = fitz.open()
+    for i in range(1, 3):
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((50, 100), f"Inhalt Nummer {i}.")
+    pdf_bytes = doc.write()
+    doc.close()
+
+    d = process_and_store_document(
+        db=db_session, file_obj=io.BytesIO(pdf_bytes),
+        filename="multi.pdf", country="DE",
+    )
+    page_values = sorted({
+        s.page for s in db_session.query(Sentence).filter_by(document_id=d.id).all()
+    })
+    assert page_values == [1, 2]

@@ -93,9 +93,10 @@ def _batch_contexts_for_lemmas(
     1) вхождения лемм документа (Token + LexicalIndex + Sentence);
     2) тексты нужных предложений (Sentence) — только при include_contexts.
 
-    Возвращает {lemma: {"contexts": [...], "pos": [...], "word_forms": [...]}},
-    где contexts — до max_contexts предложений в порядке появления леммы
-    в документе, pos — части речи всех вхождений леммы в документе,
+    Возвращает {lemma: {"contexts": [...], "context_pages": [...], "pos": [...],
+    "word_forms": [...]}}, где contexts — до max_contexts предложений в порядке
+    появления леммы в документе, context_pages — номера страниц этих предложений
+    (None если неизвестно, T6), pos — части речи всех вхождений леммы в документе,
     word_forms — до _WORD_FORMS_LIMIT уникальных исходных словоформ
     (LexicalIndex.word_form) в порядке появления в документе.
     """
@@ -143,30 +144,37 @@ def _batch_contexts_for_lemmas(
                 )
 
         texts_by_number: dict[int, str] = {}
+        pages_by_number: dict[int, int | None] = {}
         if needed_numbers:
-            texts_by_number = {
-                sent_num: text
-                for sent_num, text in (
-                    db.query(Sentence.sentence_number, Sentence.text)
-                    .filter(
-                        Sentence.document_id == doc_id,
-                        Sentence.sentence_number.in_(sorted(needed_numbers)),
-                    )
-                    .all()
+            for sent_num, text, page in (
+                db.query(Sentence.sentence_number, Sentence.text, Sentence.page)
+                .filter(
+                    Sentence.document_id == doc_id,
+                    Sentence.sentence_number.in_(sorted(needed_numbers)),
                 )
-            }
+                .all()
+            ):
+                texts_by_number[sent_num] = text
+                pages_by_number[sent_num] = page
 
         for lemma in chunk:
             occ_list = occurrences_by_lemma.get(lemma) or []
             contexts: list[str] = []
+            context_pages: list[int | None] = []
             if include_contexts:
                 contexts = [
                     texts_by_number[sent_num]
                     for sent_num, _ in occ_list[:max_contexts]
                     if sent_num in texts_by_number
                 ]
+                context_pages = [
+                    pages_by_number.get(sent_num)
+                    for sent_num, _ in occ_list[:max_contexts]
+                    if sent_num in texts_by_number
+                ]
             result[lemma] = {
                 "contexts": contexts,
+                "context_pages": context_pages,
                 "pos": [pos for _, pos in occ_list if pos],
                 "word_forms": list(word_forms_by_lemma.get(lemma) or []),
             }
@@ -808,6 +816,8 @@ def _collect_exact_matches(
             "word_forms_b": list(entry_b.get("word_forms") or []),
             "contexts_a": list(entry_a.get("contexts") or [])[:max_contexts],
             "contexts_b": list(entry_b.get("contexts") or [])[:max_contexts],
+            "context_pages_a": list(entry_a.get("context_pages") or [])[:max_contexts],
+            "context_pages_b": list(entry_b.get("context_pages") or [])[:max_contexts],
         })
         if limit and limit > 0 and len(rows) >= limit:
             break

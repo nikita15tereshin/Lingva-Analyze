@@ -17,14 +17,17 @@ class FakeDoc:
 
 def _patch_pipeline(monkeypatch):
     from src.services import document_service
-    monkeypatch.setattr(document_service, "extract_and_normalize", lambda *a, **k: "Die Bundeswehr übt.")
+    monkeypatch.setattr(
+        document_service, "extract_pages_and_normalize",
+        lambda *a, **k: [(1, "Die Bundeswehr übt.")],
+    )
     monkeypatch.setattr(
         document_service, "create_document",
         lambda db, filename=None, **kw: FakeDoc(),
     )
     monkeypatch.setattr(
-        document_service, "process_text",
-        lambda text: {"sentences": [{"sent_id": 0, "tokens": [
+        document_service, "process_pages",
+        lambda pages: {"sentences": [{"sent_id": 0, "tokens": [
             {"word": "Die", "lemma": "die", "pos": "DET"},
             {"word": "Bundeswehr", "lemma": "Bundeswehr", "pos": "NOUN"},
         ]}]},

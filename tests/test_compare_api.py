@@ -569,6 +569,7 @@ def test_export_comparison_xlsx_exact_matches_sheet_and_summary():
     assert headers == [
         "relation_type", "lemma", "pos", "freq_a", "freq_b",
         "word_forms_a", "word_forms_b", "contexts_a", "contexts_b",
+        "pages_a", "pages_b",
     ]
     row = dict(zip(headers, values[1]))
     assert row["lemma"] == "Betrug"
@@ -650,3 +651,19 @@ def test_export_qa_rejects_sheet():
     vheaders = list(vocab[0])
     lemmas = {r[vheaders.index("lemma")] for r in vocab[1:]}
     assert "Ver\u200bfassung" not in lemmas
+
+
+def test_compare_documents_exact_matches_carry_page_evidence(db_session):
+    """T6: evidence — страницы контекста попадают в exact_matches."""
+    db, _ = db_session
+    doc_a = create_document(db, filename="DE-p.pdf", country="DE")
+    doc_b = create_document(db, filename="CH-p.pdf", country="CH")
+    save_nlp_data_to_db(db, doc_a.id, {"sentences": [{"sent_id": 0, "page": 3,
+        "tokens": [{"word": "Betrug", "lemma": "Betrug", "pos": "NOUN"}]}]})
+    save_nlp_data_to_db(db, doc_b.id, {"sentences": [{"sent_id": 0, "page": 7,
+        "tokens": [{"word": "Betrug", "lemma": "Betrug", "pos": "NOUN"}]}]})
+
+    res = compare_documents(db, doc_a.id, doc_b.id)
+    exact = {it["lemma"]: it for it in res["exact_matches"]}
+    assert exact["Betrug"]["context_pages_a"] == [3]
+    assert exact["Betrug"]["context_pages_b"] == [7]

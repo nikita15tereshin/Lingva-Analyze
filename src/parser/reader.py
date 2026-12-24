@@ -103,11 +103,10 @@ def _strip_page_furniture(pages_lines: list[list[str]]) -> list[list[str]]:
     return cleaned
 
 
-def read_pdf(file_obj, extract_tables: bool = True) -> str:
-    """Извлечение текста из PDF через PyMuPDF, таблицы — отдельно построчно.
+def _extract_pdf_pages(file_obj, extract_tables: bool = True) -> list[str]:
+    """Текст PDF постранично (чистка колонтитулов/номеров страниц, T7).
 
-    T7: перед склейкой отбрасываются номера страниц и бегущие колонтитулы
-    (в «служебный» слой, не в индекс NLP), чтобы они не засоряли лексику.
+    Возвращает список страниц; каждая страница — текст её строк плюс таблицы.
     """
     if isinstance(file_obj, str):
         with open(file_obj, "rb") as f:
@@ -115,23 +114,34 @@ def read_pdf(file_obj, extract_tables: bool = True) -> str:
 
     doc = fitz.open(stream=file_obj.read(), filetype="pdf")
     pages_lines: list[list[str]] = []
-    table_parts: list[str] = []
+    page_tables: list[list[str]] = []
     for page in doc:
         raw = page.get_text("text") or ""
         pages_lines.append([ln.strip() for ln in raw.splitlines() if ln.strip()])
+        tables: list[str] = []
         if extract_tables:
             try:
                 for tbl in page.find_tables().tables:
-                    table_parts.extend(_table_to_lines(tbl))
+                    tables.extend(_table_to_lines(tbl))
             except Exception:
                 pass  # если разбор таблиц не удался, ограничиваемся обычным текстом
+        page_tables.append(tables)
     doc.close()
 
-    parts: list[str] = []
-    for lines in _strip_page_furniture(pages_lines):
-        parts.extend(lines)
-    parts.extend(table_parts)
-    return "\n".join(parts)
+    cleaned = _strip_page_furniture(pages_lines)
+    pages: list[str] = []
+    for lines, tables in zip(cleaned, page_tables):
+        pages.append("\n".join(list(lines) + list(tables)))
+    return pages
+
+
+def read_pdf(file_obj, extract_tables: bool = True) -> str:
+    """Извлечение текста из PDF через PyMuPDF, таблицы — отдельно построчно.
+
+    T7: перед склейкой отбрасываются номера страниц и бегущие колонтитулы
+    (в «служебный» слой, не в индекс NLP), чтобы они не засоряли лексику.
+    """
+    return "\n".join(_extract_pdf_pages(file_obj, extract_tables=extract_tables))
 
 
 def read_docx(file_obj) -> str:
@@ -170,6 +180,29 @@ def extract_and_normalize(file_obj, filename: str, normalize: bool = True, extra
         return normalize_text(raw_text)
 
     return raw_text
+
+
+def extract_pages_and_normalize(file_obj, filename: str, normalize: bool = True,
+                                extract_tables: bool = True) -> list[tuple[int | None, str]]:
+    """Текст постранично [(page_no, text), ...] для привязки к источнику (T6).
+
+    Для PDF — по страницам (1-based); для TXT/DOCX — одна запись (page=None).
+    """
+    ext = os.path.splitext(filename)[1].lower()
+    if ext == ".pdf":
+        pages = _extract_pdf_pages(file_obj, extract_tables=extract_tables)
+        result: list[tuple[int | None, str]] = [
+            (i + 1, text) for i, text in enumerate(pages)
+        ]
+    elif ext == ".txt":
+        result = [(None, read_txt(file_obj))]
+    elif ext == ".docx":
+        result = [(None, read_docx(file_obj))]
+    else:
+        raise ValueError(f"Формат файла {ext} не поддерживается. Используйте TXT, PDF или DOCX.")
+    if normalize:
+        result = [(page_no, normalize_text(text)) for page_no, text in result]
+    return result
 
 
 if __name__ == "__main__":

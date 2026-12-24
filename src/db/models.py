@@ -45,6 +45,7 @@ class Sentence(Base):
     document_id = Column(Integer, ForeignKey('documents.id', ondelete="CASCADE"))
     sentence_number = Column(Integer)
     text = Column(Text, nullable=False)
+    page = Column(Integer, nullable=True)  # номер страницы PDF (T6); None если неизвестно
 
     document = relationship("Document", back_populates="sentences")
     occurrences = relationship("LexicalIndex", back_populates="sentence", cascade="all, delete-orphan")

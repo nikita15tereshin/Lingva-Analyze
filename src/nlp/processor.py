@@ -65,10 +65,14 @@ def _restore_lemma_capitalization(lemma: str, pos: str) -> str:
     return lemma
 
 
-def process_text(text: str, chunk_size: int = DEFAULT_CHUNK_SIZE) -> dict:
+def process_text(text: str, chunk_size: int = DEFAULT_CHUNK_SIZE,
+                 page: int | None = None) -> dict:
     """
     Принимает строку текста и возвращает структуру:
-    {"sentences": [{"sent_id": 0, "tokens": [{"word": str, "lemma": str, "pos": str}]}]}
+    {"sentences": [{"sent_id": 0, "page": int|None,
+                    "tokens": [{"word": str, "lemma": str, "pos": str}]}]}
+    page — номер страницы PDF (None, если неизвестно), проставляется в каждое
+    предложение (T6: привязка соответствий к источнику).
     """
     if not nlp:
         raise RuntimeError("Модель spaCy не загружена.")
@@ -101,8 +105,27 @@ def process_text(text: str, chunk_size: int = DEFAULT_CHUNK_SIZE) -> dict:
             if tokens_list:
                 result["sentences"].append({
                     "sent_id": sent_id,
+                    "page": page,
                     "tokens": tokens_list,
                 })
                 sent_id += 1
 
+    return result
+
+
+def process_pages(pages: list[tuple[int | None, str]],
+                  chunk_size: int = DEFAULT_CHUNK_SIZE) -> dict:
+    """Обработать страницы по отдельности и склеить предложения (T6).
+
+    pages — список (page_no, text) (см. extract_pages_and_normalize). Нумерация
+    sent_id сквозная, каждому предложению проставляется номер его страницы.
+    """
+    result = {"sentences": []}
+    offset = 0
+    for page_no, text in pages or []:
+        part = process_text(text, chunk_size=chunk_size, page=page_no)
+        for sentence in part["sentences"]:
+            sentence["sent_id"] = offset + sentence["sent_id"]
+            result["sentences"].append(sentence)
+        offset += len(part["sentences"])
     return result

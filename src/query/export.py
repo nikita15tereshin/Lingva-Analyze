@@ -172,6 +172,12 @@ def _clean_forms(forms: object) -> list[str]:
     return cleaned
 
 
+def _format_pages(pages: object) -> str:
+    """Номера страниц контекста (T6) -> строка «3, 7»; None отбрасываются."""
+    nums = [str(page) for page in (pages or []) if page is not None]
+    return ", ".join(nums)
+
+
 # Лист «Найденные пары»: только пары A <-> B (без пустых сторон).
 _COMPARE_LLM_PAIR_COLUMNS = [
     "lemma_a", "lemma_b", "relation_type", "concept", "meaning",
@@ -190,6 +196,7 @@ _COMPARE_VOCABULARY_COLUMNS = [
 _COMPARE_EXACT_COLUMNS = [
     "relation_type", "lemma", "pos", "freq_a", "freq_b",
     "word_forms_a", "word_forms_b", "contexts_a", "contexts_b",
+    "pages_a", "pages_b",
 ]
 # Лист «QA_Rejects»: отбракованные/спорные элементы с причиной (T7).
 _COMPARE_QA_COLUMNS = ["source", "lemma", "reason", "detail"]
@@ -260,6 +267,8 @@ def _comparison_exact_rows(compare_res: dict) -> list[dict]:
             "word_forms_b": ", ".join(_clean_forms(item.get("word_forms_b"))),
             "contexts_a": " | ".join(_clean_contexts(item.get("contexts_a"))),
             "contexts_b": " | ".join(_clean_contexts(item.get("contexts_b"))),
+            "pages_a": _format_pages(item.get("context_pages_a")),
+            "pages_b": _format_pages(item.get("context_pages_b")),
         })
     return rows
 
