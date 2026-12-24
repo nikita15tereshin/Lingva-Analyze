@@ -15,6 +15,8 @@ import json
 import os
 import re
 import sys
+import time
+from contextlib import contextmanager
 
 import pandas as pd
 import streamlit as st
@@ -24,7 +26,9 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 
 from src.analysis import settings as llm_settings
 from src.analysis.compare_llm import (
+    REGION_REVIEW_FLAG,
     build_candidate_payload,
+    region_review_reason,
     save_verified_compare_items,
     verify_compare_candidates,
 )
@@ -59,6 +63,7 @@ CUSTOM_QUERY_TYPES = ["LEMMA_SET", "LEMMA_AND", "WORD_REGEX", "TEXT_REGEX"]
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 LLM_PAIR_COLUMNS = [
     "lemma_a", "lemma_b", "kind", "concept", "meaning", "confidence", "comment",
+    "region_check",
 ]
 HITS_HTML_LIMIT = 200
 
@@ -254,6 +259,107 @@ def _hits_html_table(rows: list[dict]) -> str:
 
 # --- Вкладка 1: «Сравнение» ---
 
+# Подписи этапов сравнения для индикатора прогресса (stage -> текст).
+_COMPARE_STAGE_LABELS = {
+    "index": "загрузка индекса лексики",
+    "dictionary": "подготовка словаря регионализмов",
+    "shared_vocabulary": "сбор общей лексики",
+    "regional": "поиск регионализмов в уникальной лексике",
+    "semantic": "подготовка семантических кандидатов",
+    "semantic_prepare": "контексты кандидатов",
+    "embed_words_a": "векторный скоринг лемм документа A",
+    "embed_words_b": "векторный скоринг лемм документа B",
+    "embed_contexts_a": "векторный скоринг контекстов документа A",
+    "embed_contexts_b": "векторный скоринг контекстов документа B",
+    "samples": "примеры уникальной лексики",
+}
+
+
+class _CompareProgress:
+    """Прогресс сравнения: стадия, секундомер и грубая оценка остатка (ETA).
+
+    Вызывается из compare_documents как progress(stage, done, total).
+    """
+
+    def __init__(self, bar, status) -> None:
+        self._bar = bar
+        self._status = status
+        self._started = time.monotonic()
+        self._stage = ""
+        self._stage_started = self._started
+        self._done = 0
+        self._total = 0
+
+    def __call__(self, stage: str, done: int, total: int) -> None:
+        now = time.monotonic()
+        if stage != self._stage:
+            self._stage = stage
+            self._stage_started = now
+        self._done, self._total = int(done), int(total)
+        elapsed = now - self._started
+        eta = elapsed + self._stage_remaining(now)
+        fraction = self._done / self._total if self._total > 0 else 0.0
+        self._bar.progress(min(max(fraction, 0.0), 1.0))
+        label = _COMPARE_STAGE_LABELS.get(stage, stage)
+        self._status.markdown(
+            f"⏳ **{label}** — {self._done}/{self._total} · "
+            f"прошло {elapsed:.0f}s / ~{eta:.0f}s"
+        )
+
+    def _stage_remaining(self, now: float) -> float:
+        """Остаток текущей стадии по её фактической скорости (0.0 без данных)."""
+        stage_elapsed = now - self._stage_started
+        if self._done <= 0 or self._total <= 0 or stage_elapsed <= 0:
+            return 0.0
+        rate = self._done / stage_elapsed
+        if rate <= 0:
+            return 0.0
+        return max(0.0, (self._total - self._done) / rate)
+
+
+@contextmanager
+def _compare_embedder_mode(fast_mode: bool):
+    """На время сравнения включает быстрый режим (COMPARE_USE_EMBEDDER=0)."""
+    if not fast_mode:
+        yield
+        return
+    previous = os.environ.get("COMPARE_USE_EMBEDDER")
+    os.environ["COMPARE_USE_EMBEDDER"] = "0"
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("COMPARE_USE_EMBEDDER", None)
+        else:
+            os.environ["COMPARE_USE_EMBEDDER"] = previous
+
+
+def _render_fast_mode_control() -> bool:
+    """Чекбокс «быстрый режим» и предупреждение о стоимости векторного скоринга."""
+    fast_mode = st.checkbox(
+        "Быстрый режим (без bge-m3)",
+        value=False,
+        key="compare_fast_mode",
+        help=(
+            "COMPARE_USE_EMBEDDER=0: векторный скоринг отключается и сравнение "
+            "занимает секунды. Пары слов при этом берутся только из словаря "
+            "регионализмов."
+        ),
+    )
+    if fast_mode:
+        st.info(
+            "Быстрый режим: bge-m3 не загружается (COMPARE_USE_EMBEDDER=0), "
+            "сравнение займёт секунды."
+        )
+    else:
+        st.warning(
+            "Векторный скоринг bge-m3 считается на CPU: ~4–5 промптов в секунду. "
+            "Пара документов по 15 страниц — это ~10–15 минут, по 40 страниц — "
+            "~30–40 минут. Включите «Быстрый режим», чтобы сравнить за секунды."
+        )
+    return bool(fast_mode)
+
+
 
 def _render_quick_upload() -> None:
     """Сворачиваемая форма быстрой загрузки двух файлов прямо на вкладке сравнения."""
@@ -342,15 +448,28 @@ def _render_llm_controls(prev_res: dict | None) -> tuple[bool, int]:
     return True, limit
 
 
-def _run_comparison(doc_a_id: int, doc_b_id: int, use_llm: bool, limit: int) -> None:
+def _run_comparison(
+    doc_a_id: int,
+    doc_b_id: int,
+    use_llm: bool,
+    limit: int,
+    fast_mode: bool = False,
+) -> None:
     """compare_documents + (опционально) LLM-верификация; результат в session_state."""
-    with st.spinner("Сравнение документов..."):
-        try:
+    bar = st.progress(0.0)
+    status = st.empty()
+    status.markdown("⏳ Сравнение запущено: загрузка индекса лексики…")
+    progress = _CompareProgress(bar, status)
+    try:
+        with _compare_embedder_mode(fast_mode):
             with SessionLocal() as db:
-                result = compare_documents(db, doc_a_id, doc_b_id)
-        except Exception as exc:  # noqa: BLE001
-            st.error(f"Ошибка сравнения: {exc}")
-            return
+                result = compare_documents(db, doc_a_id, doc_b_id, progress=progress)
+    except Exception as exc:  # noqa: BLE001
+        st.error(f"Ошибка сравнения: {exc}")
+        return
+    finally:
+        bar.empty()
+        status.empty()
 
     llm_items = None
     llm_used = False
@@ -371,16 +490,24 @@ def _run_comparison(doc_a_id: int, doc_b_id: int, use_llm: bool, limit: int) -> 
     st.session_state["compare_llm_used"] = llm_used
 
 
-def _render_llm_items(llm_items: list[dict]) -> None:
-    """Подтверждённые LLM пары: фильтр «скрыть kind=other» и сохранение в БД."""
+def _render_llm_items(
+    llm_items: list[dict],
+    country_a: str | None = None,
+    country_b: str | None = None,
+) -> None:
+    """Подтверждённые LLM пары: фильтр «скрыть kind=other», флаг региона, сохранение."""
     hide_other = st.checkbox("Скрыть kind=other", value=True, key="compare_hide_other")
     rows = []
+    flagged = 0
     for item in llm_items:
         if not isinstance(item, dict):
             continue
         kind = (item.get("kind") or "").strip()
         if hide_other and kind == "other":
             continue
+        review = region_review_reason(item, country_a, country_b)
+        if review:
+            flagged += 1
         rows.append({
             "lemma_a": item.get("lemma_a") or "",
             "lemma_b": item.get("lemma_b") or "",
@@ -389,6 +516,7 @@ def _render_llm_items(llm_items: list[dict]) -> None:
             "meaning": item.get("meaning") or "",
             "confidence": item.get("confidence", ""),
             "comment": item.get("comment") or "",
+            "region_check": review or "",
         })
     if rows:
         st.dataframe(
@@ -401,14 +529,37 @@ def _render_llm_items(llm_items: list[dict]) -> None:
     else:
         st.info("LLM не вернул ни одной пары.")
 
+    confirm_flagged = False
+    if flagged:
+        st.warning(
+            f"Элементов с пометкой «{REGION_REVIEW_FLAG}»: {flagged}. "
+            "Ложный регионализм (например, общенемецкий термин с регионом AT) "
+            "не должен попадать в словарь без проверки."
+        )
+        confirm_flagged = st.checkbox(
+            f"Подтверждаю региональную привязку помеченных элементов ({flagged})",
+            value=False,
+            key="compare_confirm_region_review",
+        )
+
     if st.button("Сохранить найденное в словарь БД", key="compare_save_items"):
         if not llm_items:
             st.info("Сохранять нечего: LLM не вернул результатов.")
             return
+        items_to_save: list[dict] = []
+        for item in llm_items:
+            if not isinstance(item, dict):
+                continue
+            if confirm_flagged and region_review_reason(item, country_a, country_b):
+                items_to_save.append({**item, "region_confirmed": True})
+            else:
+                items_to_save.append(item)
         try:
             with SessionLocal() as db:
                 try:
-                    saved = save_verified_compare_items(db, llm_items)
+                    saved = save_verified_compare_items(
+                        db, items_to_save, country_a=country_a, country_b=country_b,
+                    )
                 except Exception:
                     db.rollback()
                     raise
@@ -422,6 +573,12 @@ def _render_llm_items(llm_items: list[dict]) -> None:
             f"semantic_shifts={saved.get('semantic_shifts', 0)}, "
             f"regional_dictionary={saved.get('regional_dictionary', 0)}"
         )
+        if flagged and not confirm_flagged:
+            st.info(
+                f"Элементы с пометкой «{REGION_REVIEW_FLAG}» ({flagged}) в словарь "
+                "регионализмов не записаны — подтвердите региональную привязку, "
+                "чтобы сохранить их."
+            )
 
 
 def _render_pool_candidates(res: dict) -> None:
@@ -497,7 +654,9 @@ def _render_compare_result(res: dict, llm_items, llm_used: bool) -> None:
 
     st.subheader("Подтверждённые пары (LLM)")
     if llm_used and llm_items is not None:
-        _render_llm_items(llm_items)
+        _render_llm_items(
+            llm_items, country_a=doc_a.get("country"), country_b=doc_b.get("country")
+        )
     else:
         _render_pool_candidates(res)
 
@@ -590,12 +749,17 @@ def render_compare_tab(docs: list[dict]) -> None:
 
     prev_res = st.session_state.get("compare_res")
     use_llm, limit = _render_llm_controls(prev_res)
+    fast_mode = _render_fast_mode_control()
 
     if st.button("Сравнить", type="primary", key="compare_run"):
         if doc_a_id == doc_b_id:
             st.warning("Выберите два разных документа.")
         else:
-            _run_comparison(doc_a_id, doc_b_id, use_llm, limit)
+            # прежний результат неактуален: сбрасываем до старта индикатора прогресса
+            st.session_state.pop("compare_res", None)
+            st.session_state.pop("compare_llm_items", None)
+            st.session_state.pop("compare_llm_used", None)
+            _run_comparison(doc_a_id, doc_b_id, use_llm, limit, fast_mode=fast_mode)
 
     res = st.session_state.get("compare_res")
     if not res:

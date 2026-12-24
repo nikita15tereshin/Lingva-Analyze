@@ -229,6 +229,53 @@ def test_export_comparison_xlsx_with_and_without_llm_items(db_session):
     assert "lemma_a" in _xlsx_shared_strings(data_empty_llm)
 
 
+def test_export_comparison_xlsx_cleans_soft_hyphens_and_symbol_noise():
+    """Мягкие переносы/переносы строк чистятся, чисто символьные токены отброшены."""
+    res = {
+        "shared_vocabulary": [
+            {
+                "lemma": "Ver\u00adfassungsschutz",
+                "freq_a": 2,
+                "freq_b": 1,
+                "word_forms_a": ["Ver\u00adfassungsschutz", "§"],
+                "word_forms_b": ["Verfassungsschutz"],
+            },
+            {"lemma": "§", "freq_a": 3, "freq_b": 3,
+             "word_forms_a": ["§"], "word_forms_b": ["§"]},
+            {"lemma": "•", "freq_a": 1, "freq_b": 1,
+             "word_forms_a": ["•"], "word_forms_b": []},
+        ],
+        "unique_a_sample": [
+            {
+                "lemma": "Jänner",
+                "freq": 1,
+                "word_forms": ["Jä\u00adnner"],
+                "contexts": ["Zeile 1\nZeile 2"],
+            },
+            {"lemma": "•", "freq": 1, "word_forms": ["•"], "contexts": ["•"]},
+        ],
+        "unique_b_regional": [
+            {
+                "lemma": "Marille",
+                "region": "AT",
+                "meaning": "Aprikose",
+                "word_forms": ["Mar\u00adille"],
+                "contexts": ["Ein Satz mit\u00ad\nWechsel.", "Zweiter\n  Kontext."],
+            },
+        ],
+    }
+
+    data = export_comparison_xlsx(res)
+    assert data[:2] == b"PK"
+    strings = _xlsx_shared_strings(data)
+    assert "\u00ad" not in strings
+    assert "Verfassungsschutz" in strings
+    assert "Jänner" in strings
+    assert "Ein Satz mit Wechsel. | Zweiter Kontext." in strings
+    assert "§" not in strings
+    assert "•" not in strings
+
+
 def test_api_compare_endpoint(db_session, monkeypatch):
     db, Session = db_session
     doc_a, doc_b = _seed_two_docs(db)

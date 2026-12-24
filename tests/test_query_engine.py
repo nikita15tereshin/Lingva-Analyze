@@ -206,3 +206,38 @@ def test_rerun_replaces_hits(db, indexed_corpus):
     qe.run_parameter(db, p1)
     qe.run_parameter(db, p1)
     assert len(qe.hits_with_context(db, "P1")) == 1  # без дублей
+
+
+def test_glossary_ignores_degenerate_lexical_pairs(db):
+    """AT/CH-члены, совпадающие с DE-словом или между собой, не дают регионализм."""
+    from src.db.models import LexicalPair
+    from src.dictionaries.glossary import load_approved_dictionary
+
+    db.add(LexicalPair(concept="Ведомство безопасности",
+                       de_word="Verfassungsschutz",
+                       at_word="Verfassungsschutz", ch_word="fedpol"))
+    db.add(LexicalPair(concept="Пиво низовой бродящий",
+                       de_word="Pils", at_word="Bier", ch_word="Bier"))
+    db.commit()
+
+    lookup = load_approved_dictionary(db)
+    assert "verfassungsschutz" not in lookup
+    assert "bier" not in lookup
+    assert lookup["fedpol"]["region"] == "CH"
+
+
+def test_seed_defaults_repairs_degenerate_pair(db):
+    """Старая вырожденная пара сидов чинится на AT-термин Staatsschutz."""
+    from src.db.models import LexicalPair
+
+    db.add(LexicalPair(concept="Ведомство безопасности",
+                       de_word="Verfassungsschutz",
+                       at_word="Verfassungsschutz", ch_word="fedpol"))
+    db.commit()
+
+    counts = seed_defaults(db)
+    assert counts["lexical_pairs_repaired"] >= 1
+    pair = db.query(LexicalPair).filter_by(concept="Ведомство безопасности").one()
+    assert pair.de_word == "Verfassungsschutz"
+    assert pair.at_word == "Staatsschutz"
+    assert pair.at_word != pair.de_word

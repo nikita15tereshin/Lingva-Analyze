@@ -54,6 +54,16 @@ def load_approved_dictionary(db: Session) -> dict[str, dict]:
     for row in db.query(DictionaryEntry).filter(DictionaryEntry.status == "approved").all():
         _put(lookup, row.term, row.region, row.definition, "dictionary_entry")
     for pair in db.query(LexicalPair).all():
-        _put(lookup, pair.at_word, "AT", pair.de_word, "lexical_pair")
-        _put(lookup, pair.ch_word, "CH", pair.de_word, "lexical_pair")
+        # Члены пары попадают в словарь регионализмов только если это реально
+        # региональный вариант. Вырожденные пары (AT/CH-член совпадает с DE-словом
+        # или AT == CH) не дают регионализма: иначе общенемецкое слово
+        # (например, Verfassungsschutz или Bier) помечается регионом AT/CH.
+        de_key = norm_term(pair.de_word)
+        at_key = norm_term(pair.at_word)
+        ch_key = norm_term(pair.ch_word)
+        ambiguous = bool(at_key and ch_key and at_key == ch_key)
+        if at_key and at_key != de_key and not ambiguous:
+            _put(lookup, pair.at_word, "AT", pair.de_word, "lexical_pair")
+        if ch_key and ch_key != de_key and not ambiguous:
+            _put(lookup, pair.ch_word, "CH", pair.de_word, "lexical_pair")
     return lookup

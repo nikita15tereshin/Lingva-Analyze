@@ -1,6 +1,8 @@
 # Сравнительный анализ двух документов (Этап 3).
 
+import os
 import re
+from typing import Callable
 from sqlalchemy.orm import Session
 
 from src.analysis.compare import find_unique_lemmas
@@ -28,9 +30,40 @@ _DICT_MEANING_SPLIT_RE = re.compile(r"[,;/]")
 _DICT_MEANING_EDGE_RE = re.compile(r"^[^0-9A-Za-zÄÖÜäöüß-]+|[^0-9A-Za-zÄÖÜäöüß-]+$")
 _ZWSP = "\u200b"
 
+# Быстрый режим сравнения: "0"/"false"/"no"/"off" в COMPARE_USE_EMBEDDER
+# отключает векторный скоринг (bge-m3 не загружается, CPU не греется).
+_EMBEDDER_ENV = "COMPARE_USE_EMBEDDER"
+_FALSY_ENV = {"0", "false", "no", "off"}
+# Мягкий потолок кандидатов на сторону для векторного скоринга (по убыванию freq).
+_MAX_UNIQUE_PER_SIDE = 400
+# Обрезка контекста промпта (символов) перед эмбеддингом: длинные контексты
+# кодируются в разы дольше, а на ранжирование почти не влияют.
+_CONTEXT_MAX_CHARS = 250
+
+ProgressCallback = Callable[[str, int, int], None]
+
+
+def _notify(progress: ProgressCallback | None, stage: str, done: int, total: int) -> None:
+    """Сообщить о прогрессе этапа (stage, done, total); без колбэка — no-op."""
+    if progress is None:
+        return
+    try:
+        progress(stage, done, total)
+    except Exception:
+        pass  # индикация прогресса не должна ронять сравнение
+
+
+def _embedder_enabled() -> bool:
+    """Включён ли векторный скоринг (env COMPARE_USE_EMBEDDER, по умолчанию да)."""
+    raw = (os.getenv(_EMBEDDER_ENV) or "1").strip().lower()
+    return raw not in _FALSY_ENV
+
 
 def _get_optional_embedder():
     global _EMBEDDER_CACHE, _EMBEDDER_LOADED
+    if not _embedder_enabled():
+        # Быстрый режим: модель не грузим (и не используем уже загруженную).
+        return None
     if _EMBEDDER_LOADED:
         return _EMBEDDER_CACHE
     _EMBEDDER_LOADED = True
@@ -40,6 +73,29 @@ def _get_optional_embedder():
     except Exception:
         _EMBEDDER_CACHE = None
     return _EMBEDDER_CACHE
+
+
+def _truncate_context(text: str, limit: int | None) -> str:
+    """Обрезка контекста промпта по границе слова (с многоточием)."""
+    if not limit or len(text) <= limit:
+        return text
+    cut = text[:limit]
+    space = cut.rfind(" ")
+    if space > limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:-") + " …"
+
+
+def _top_lemmas_by_freq(lemmas: list[str], index_map: dict, limit: int) -> list[str]:
+    """Первые limit лемм по убыванию частоты (детерминированно: freq, затем алфавит)."""
+    unique = [lemma for lemma in dict.fromkeys(lemmas or []) if lemma]
+    if limit <= 0 or len(unique) <= limit:
+        return unique
+    ranked = sorted(
+        unique,
+        key=lambda lem: (-len(index_map.get(lem) or []), lem.lower()),
+    )
+    return ranked[:limit]
 
 
 def _batch_contexts_for_lemmas(
@@ -158,6 +214,7 @@ def _build_lemma_records_from_db(
     unique_lemmas: list[str],
     index_map: dict,
     max_contexts: int = 2,
+    context_max_chars: int | None = None,
 ) -> dict[str, dict]:
     contexts_map = _batch_contexts_for_lemmas(
         db, doc_id, unique_lemmas, max_contexts=max_contexts,
@@ -175,11 +232,12 @@ def _build_lemma_records_from_db(
             for text in (entry.get("contexts") or [])[:max_contexts]
             if text and text.strip()
         ]
+        context = " ".join(sentences) if sentences else lemma
         records[lemma] = {
             "lemma": lemma,
             "pos": pos,
             "freq": freq,
-            "context": " ".join(sentences) if sentences else lemma,
+            "context": _truncate_context(context, context_max_chars),
         }
     return records
 
@@ -289,9 +347,21 @@ def _build_semantic_candidates(
     index_b: dict,
     diff: dict,
     dict_lookup: dict[str, dict] | None = None,
+    progress: ProgressCallback | None = None,
+    max_unique_per_side: int = _MAX_UNIQUE_PER_SIDE,
+    context_max_chars: int | None = _CONTEXT_MAX_CHARS,
 ) -> dict:
+    """Семантические кандидаты: словарные пары + векторный скоринг bge-m3.
+
+    Векторный скоринг ограничен мягким потолком max_unique_per_side лемм на
+    сторону (по убыванию частоты) и обрезкой контекста промпта до
+    context_max_chars символов — иначе на CPU он занимает десятки минут.
+    Словарный поиск (unique_a_regional / unique_b_regional) не затрагивается:
+    он идёт по полным спискам уникальных лемм.
+    """
+    total_unique = len(diff["unique_A"]) + len(diff["unique_B"])
     empty = {
-        "total_unique": len(diff["unique_A"]) + len(diff["unique_B"]),
+        "total_unique": total_unique,
         "llm_budget": 0,
         "orthographic": [],
         "llm_pool": [],
@@ -306,12 +376,23 @@ def _build_semantic_candidates(
         )
         return {**empty, "llm_pool": deterministic}
 
-    records_a = _build_lemma_records_from_db(db, doc_a_id, diff["unique_A"], index_a)
-    records_b = _build_lemma_records_from_db(db, doc_b_id, diff["unique_B"], index_b)
+    _notify(progress, "semantic_prepare", 0, 1)
+    lemmas_a = _top_lemmas_by_freq(diff["unique_A"], index_a, max_unique_per_side)
+    lemmas_b = _top_lemmas_by_freq(diff["unique_B"], index_b, max_unique_per_side)
+    records_a = _build_lemma_records_from_db(
+        db, doc_a_id, lemmas_a, index_a, context_max_chars=context_max_chars,
+    )
+    records_b = _build_lemma_records_from_db(
+        db, doc_b_id, lemmas_b, index_b, context_max_chars=context_max_chars,
+    )
     deterministic = _deterministic_dictionary_pairs(
         diff["unique_A"], diff["unique_B"], lookup, records_a, records_b,
     )
-    ranked = rank_semantic_candidates(embedder, records_a, records_b, min_llm_items=30, llm_ratio=0.15)
+    _notify(progress, "semantic_prepare", 1, 1)
+    ranked = rank_semantic_candidates(
+        embedder, records_a, records_b,
+        min_llm_items=30, llm_ratio=0.15, progress=progress,
+    )
     if deterministic:
         covered_pairs = {
             _dictionary_pair_key(item.get("word_a"), item.get("word_b"))
@@ -325,7 +406,14 @@ def _build_semantic_candidates(
                 ranked.get("deferred_pool") or [], covered_pairs,
             ),
         }
-    return {**ranked, "embedder_available": True}
+    return {
+        **ranked,
+        # total_unique остаётся из ranked (число лемм, реально ушедших в скоринг):
+        # так метрика сравнима с зафиксированным e2e-baseline.
+        "candidates_unique": len(records_a) + len(records_b),
+        "candidate_cap_per_side": max_unique_per_side,
+        "embedder_available": True,
+    }
 
 
 def _load_approved_dictionary(db: Session) -> dict[str, dict]:
@@ -454,7 +542,18 @@ def _collect_shared_vocabulary(
     return rows
 
 
-def compare_documents(db: Session, doc_a_id: int, doc_b_id: int) -> dict:
+def compare_documents(
+    db: Session,
+    doc_a_id: int,
+    doc_b_id: int,
+    progress: ProgressCallback | None = None,
+) -> dict:
+    """Сравнение двух документов.
+
+    progress(stage, done, total) — необязательный колбэк для UI: сообщает
+    о текущем этапе (index, dictionary, shared_vocabulary, regional, semantic,
+    embed_contexts_a, embed_contexts_b, samples) и его выполнении.
+    """
     doc_a = db.get(Document, doc_a_id)
     if doc_a is None:
         raise ValueError(f"Документ A (id={doc_a_id}) не найден")
@@ -462,12 +561,41 @@ def compare_documents(db: Session, doc_a_id: int, doc_b_id: int) -> dict:
     if doc_b is None:
         raise ValueError(f"Документ B (id={doc_b_id}) не найден")
 
+    _notify(progress, "index", 0, 1)
     index_a = get_document_index_from_db(db, doc_a_id)
     index_b = get_document_index_from_db(db, doc_b_id)
     diff = find_unique_lemmas(index_a, index_b)
     shared_lemmas = set(index_a) & set(index_b)
+    _notify(progress, "index", 1, 1)
 
+    _notify(progress, "dictionary", 0, 1)
     dict_lookup = _load_approved_dictionary(db)
+    _notify(progress, "dictionary", 1, 1)
+
+    _notify(progress, "shared_vocabulary", 0, 1)
+    shared_vocabulary = _collect_shared_vocabulary(
+        db, doc_a_id, doc_b_id, index_a, index_b,
+    )
+    _notify(progress, "shared_vocabulary", 1, 1)
+
+    _notify(progress, "regional", 0, 2)
+    unique_a_regional = _enrich_unique_lemmas(db, doc_a_id, diff["unique_A"], dict_lookup)
+    _notify(progress, "regional", 1, 2)
+    unique_b_regional = _enrich_unique_lemmas(db, doc_b_id, diff["unique_B"], dict_lookup)
+    _notify(progress, "regional", 2, 2)
+
+    _notify(progress, "semantic", 0, 1)
+    semantic_candidates = _build_semantic_candidates(
+        db, doc_a_id, doc_b_id, index_a, index_b, diff, dict_lookup,
+        progress=progress,
+    )
+    _notify(progress, "semantic", 1, 1)
+
+    _notify(progress, "samples", 0, 2)
+    unique_a_sample = _sample_with_ctx(db, diff["unique_A"], doc_a_id, index_a)
+    _notify(progress, "samples", 1, 2)
+    unique_b_sample = _sample_with_ctx(db, diff["unique_B"], doc_b_id, index_b)
+    _notify(progress, "samples", 2, 2)
 
     return {
         "doc_a": {
@@ -485,14 +613,10 @@ def compare_documents(db: Session, doc_a_id: int, doc_b_id: int) -> dict:
         "unique_a_total": len(diff["unique_A"]),
         "unique_b_total": len(diff["unique_B"]),
         "shared_total": len(shared_lemmas),
-        "shared_vocabulary": _collect_shared_vocabulary(
-            db, doc_a_id, doc_b_id, index_a, index_b,
-        ),
-        "unique_a_regional": _enrich_unique_lemmas(db, doc_a_id, diff["unique_A"], dict_lookup),
-        "unique_b_regional": _enrich_unique_lemmas(db, doc_b_id, diff["unique_B"], dict_lookup),
-        "semantic_candidates": _build_semantic_candidates(
-            db, doc_a_id, doc_b_id, index_a, index_b, diff, dict_lookup,
-        ),
-        "unique_a_sample": _sample_with_ctx(db, diff["unique_A"], doc_a_id, index_a),
-        "unique_b_sample": _sample_with_ctx(db, diff["unique_B"], doc_b_id, index_b),
+        "shared_vocabulary": shared_vocabulary,
+        "unique_a_regional": unique_a_regional,
+        "unique_b_regional": unique_b_regional,
+        "semantic_candidates": semantic_candidates,
+        "unique_a_sample": unique_a_sample,
+        "unique_b_sample": unique_b_sample,
     }

@@ -11,6 +11,12 @@ _ZWSP = "\u200b"
 _EDGE_RE = re.compile(r"^[^A-Za-zÄÖÜäöüß-]+|[^A-Za-zÄÖÜäöüß-]+$")
 _WORD_RE = re.compile(r"^[A-Za-zÄÖÜäöüß]{3,}(?:-[A-Za-zÄÖÜäöüß]{2,})?$")
 
+# Метка для элементов LLM-блока, региональная привязка которых сомнительна:
+# такие элементы нельзя писать в словарь регионализмов без подтверждения.
+REGION_REVIEW_FLAG = "требует проверки региона"
+
+_REGIONAL_SIDES = ("AT", "CH")
+
 
 def _clean_term(val: str) -> str:
     return _EDGE_RE.sub("", (val or "").replace(_ZWSP, "")).strip("-")
@@ -18,6 +24,57 @@ def _clean_term(val: str) -> str:
 
 def _is_clean_term(val: str) -> bool:
     return bool(_WORD_RE.match(_clean_term(val)))
+
+
+def region_review_reason(
+    item: dict,
+    country_a: str | None = None,
+    country_b: str | None = None,
+) -> str | None:
+    """Причина пометки «требует проверки региона» для элемента LLM-блока.
+
+    Возвращает текст с меткой REGION_REVIEW_FLAG для kind == "regional_word",
+    если пуст lemma_a (односторонняя привязка без пары) либо заявленный регион
+    не совпадает со страной документа, откуда взята лемма. Иначе None.
+    """
+    if not isinstance(item, dict):
+        return None
+    if (item.get("kind") or "").strip() != "regional_word":
+        return None
+    lemma_a = _clean_term(item.get("lemma_a") or "")
+    lemma_b = _clean_term(item.get("lemma_b") or "")
+    country = (item.get("country") or "").strip().upper()
+    reasons: list[str] = []
+    if not lemma_a:
+        reasons.append("lemma_a пуст")
+    if country in _REGIONAL_SIDES:
+        doc_country_a = (country_a or "").strip().upper()
+        doc_country_b = (country_b or "").strip().upper()
+        if lemma_a and doc_country_a and country != doc_country_a:
+            reasons.append(f"регион {country} ≠ страна документа A ({doc_country_a})")
+        if lemma_b and doc_country_b and country != doc_country_b:
+            reasons.append(f"регион {country} ≠ страна документа B ({doc_country_b})")
+    if not reasons:
+        return None
+    return f"{REGION_REVIEW_FLAG}: " + "; ".join(reasons)
+
+
+def mark_region_review(
+    items: list[dict],
+    country_a: str | None = None,
+    country_b: str | None = None,
+) -> list[dict]:
+    """Копии items с полем region_review (текст причины или пустая строка)."""
+    marked: list[dict] = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        marked.append({
+            **item,
+            "region_review": region_review_reason(item, country_a, country_b) or "",
+        })
+    return marked
+
 
 
 def build_candidate_payload(res: dict, max_per_side: int = 10) -> list[dict]:
@@ -134,7 +191,19 @@ def verify_compare_candidates(candidates: list[dict], limit: int = 25) -> list[d
     return [{"comment": json.dumps(parsed, ensure_ascii=False)}]
 
 
-def save_verified_compare_items(db: Session, items: list[dict]) -> dict[str, int]:
+def save_verified_compare_items(
+    db: Session,
+    items: list[dict],
+    country_a: str | None = None,
+    country_b: str | None = None,
+) -> dict[str, int]:
+    """Сохранить подтверждённые LLM-элементы в справочники.
+
+    country_a / country_b — страны документов A и B: по ним проверяется
+    соответствие региона для kind == "regional_word". Элементы с пометкой
+    REGION_REVIEW_FLAG не пишутся в regional_dictionary, пока не подтверждены
+    явно (item["region_confirmed"] is True).
+    """
     saved = {
         "comparison_results": 0,
         "lexical_pairs": 0,
@@ -209,6 +278,12 @@ def save_verified_compare_items(db: Session, items: list[dict]) -> dict[str, int
 
         elif kind == "regional_word" and country in ("AT", "CH"):
             w = la or lb
+            # Сомнительная региональная привязка (пустой lemma_a или регион не
+            # совпадает со страной документа) не попадает в словарь без явного
+            # подтверждения: item["region_confirmed"] is True.
+            review = region_review_reason(it, country_a, country_b)
+            if review and not bool(it.get("region_confirmed")):
+                continue
             if w:
                 dup = db.query(RegionalWord).filter(
                     RegionalWord.lemma == w,

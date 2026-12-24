@@ -17,6 +17,44 @@ POS_COMPAT_GROUPS = {"NOUN": "NOM", "PROPN": "NOM", "VERB": "VERB", "ADJ": "ADJ"
 # Заглушки POS (нет разметки / термин) совместимы с любой группой.
 POS_WILDCARD = {"_", "TERM", ""}
 
+# Размер батча для embedder.encode: позволяет отдавать прогресс (stage, done, total).
+_ENCODE_CHUNK_SIZE = 64
+
+
+def _notify_progress(progress: Any, stage: str, done: int, total: int) -> None:
+    """Прогресс-колбэк (stage, done, total); без колбэка — no-op."""
+    if progress is None:
+        return
+    try:
+        progress(stage, done, total)
+    except Exception:
+        pass  # индикация прогресса не должна ронять скоринг
+
+
+def _encode_batched(embedder: Any, texts: list[str], stage: str, progress: Any) -> np.ndarray:
+    """Эмбеддинги батчами; с колбэком сообщает (stage, done, total) после батча.
+
+    Без колбэка — один вызов encode: результат идентичен (батчи не влияют на
+    нормированные эмбеддинги), только без промежуточной индикации.
+    """
+    if not texts:
+        return np.zeros((0, 0), dtype="float32")
+    if progress is None:
+        return np.asarray(
+            embedder.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+        )
+    total = len(texts)
+    chunks: list[np.ndarray] = []
+    done = 0
+    for start in range(0, total, _ENCODE_CHUNK_SIZE):
+        part = texts[start:start + _ENCODE_CHUNK_SIZE]
+        chunks.append(np.asarray(
+            embedder.encode(part, normalize_embeddings=True, show_progress_bar=False)
+        ))
+        done += len(part)
+        _notify_progress(progress, stage, done, total)
+    return np.vstack(chunks)
+
 
 def _pos_group(pos: Any) -> str | None:
     """Группа POS-совместимости; None — заглушка, совместимая с любой группой."""
@@ -147,6 +185,7 @@ def rank_semantic_candidates(
     # 0.0 = чистый контекстный скоринг (bge-m3 по контексту работает лучше;
     # вес 0.70 на отдельную лемму даёт регрессию на DE/AT бенчмарке).
     word_weight: float = 0.0,
+    progress: Any = None,
 ) -> dict[str, Any]:
     diff = find_unique_lemmas(records_a, records_b)
     uniq_a = diff["unique_A"]
@@ -180,20 +219,12 @@ def rank_semantic_candidates(
     weight = min(max(float(word_weight), 0.0), 1.0)
     sim = None
     if weight > 0.0:
-        emb_word_a = np.asarray(
-            embedder.encode(cand_a, normalize_embeddings=True, show_progress_bar=False)
-        )
-        emb_word_b = np.asarray(
-            embedder.encode(cand_b, normalize_embeddings=True, show_progress_bar=False)
-        )
+        emb_word_a = _encode_batched(embedder, cand_a, "embed_words_a", progress)
+        emb_word_b = _encode_batched(embedder, cand_b, "embed_words_b", progress)
         sim = weight * (emb_word_a @ emb_word_b.T)
     if weight < 1.0:
-        emb_ctx_a = np.asarray(
-            embedder.encode(prompts_a, normalize_embeddings=True, show_progress_bar=False)
-        )
-        emb_ctx_b = np.asarray(
-            embedder.encode(prompts_b, normalize_embeddings=True, show_progress_bar=False)
-        )
+        emb_ctx_a = _encode_batched(embedder, prompts_a, "embed_contexts_a", progress)
+        emb_ctx_b = _encode_batched(embedder, prompts_b, "embed_contexts_b", progress)
         ctx_sim = (1.0 - weight) * (emb_ctx_a @ emb_ctx_b.T)
         sim = ctx_sim if sim is None else sim + ctx_sim
 

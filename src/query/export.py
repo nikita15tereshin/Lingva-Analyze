@@ -7,6 +7,7 @@ XLSX — сводная книга по всем прогнанным парам
 """
 
 import io
+import re
 
 import pandas as pd
 from sqlalchemy import func
@@ -126,6 +127,45 @@ def export_workbook_xlsx(db: Session) -> bytes:
 
 # --- Экспорт отчёта сравнения двух документов (compare_documents) в XLSX ---
 
+# --- Чистка текста отчёта: мягкие переносы, переносы строк и символьный шум ---
+
+_SOFT_HYPHEN = "\u00ad"
+_WS_RE = re.compile(r"\s+")
+
+
+def _clean_text(value: object) -> str:
+    """Текст для ячейки XLSX: без мягкого переноса, пробелы/переносы -> один пробел."""
+    if value is None:
+        return ""
+    text = str(value).replace(_SOFT_HYPHEN, "")
+    return _WS_RE.sub(" ", text).strip()
+
+
+def _has_word_char(value: object) -> bool:
+    """Есть ли в строке буква или цифра (отсекает §, •, --- и прочие символы)."""
+    return any(ch.isalnum() for ch in str(value or ""))
+
+
+def _clean_contexts(contexts: object) -> list[str]:
+    """Контексты без мягких переносов и с нормализованными пробелами."""
+    cleaned: list[str] = []
+    for context in contexts or []:
+        text = _clean_text(context)
+        if text:
+            cleaned.append(text)
+    return cleaned
+
+
+def _clean_forms(forms: object) -> list[str]:
+    """Исходные словоформы без мягких переносов; чисто символьные формы отброшены."""
+    cleaned: list[str] = []
+    for form in forms or []:
+        text = _clean_text(form)
+        if text and _has_word_char(text) and text not in cleaned:
+            cleaned.append(text)
+    return cleaned
+
+
 # Колонки листа «Найденные пары»: подтверждённые LLM-пары либо пул кандидатов.
 _COMPARE_LLM_PAIR_COLUMNS = [
     "lemma_a", "lemma_b", "kind", "concept", "country", "meaning",
@@ -218,8 +258,8 @@ def _comparison_pairs_rows(
             "confidence": item.get("confidence", ""),
             "cos": item.get("cos", ""),
             "source": item.get("source") or kind,
-            "context_a": item.get("context_a") or item.get("context") or "",
-            "context_b": item.get("context_b") or "",
+            "context_a": _clean_text(item.get("context_a") or item.get("context") or ""),
+            "context_b": _clean_text(item.get("context_b") or ""),
         })
     return rows
 
@@ -233,28 +273,34 @@ def _comparison_regional_rows(compare_res: dict) -> list[dict]:
                 continue
             rows.append({
                 "side": side,
-                "lemma": item.get("lemma") or "",
-                "word_forms": ", ".join(item.get("word_forms") or []),
+                "lemma": _clean_text(item.get("lemma")),
+                "word_forms": ", ".join(_clean_forms(item.get("word_forms"))),
                 "region": item.get("region") or "",
-                "meaning": item.get("meaning") or "",
-                "contexts": " | ".join(item.get("contexts") or []),
+                "meaning": _clean_text(item.get("meaning")),
+                "contexts": " | ".join(_clean_contexts(item.get("contexts"))),
             })
     return rows
 
 
 def _comparison_vocabulary_rows(compare_res: dict) -> list[dict]:
-    """Строки листа «Общая и уникальная лексика»: shared_vocabulary + сэмплы."""
+    """Строки листа «Общая и уникальная лексика»: shared_vocabulary + сэмплы.
+
+    Чисто пунктуационные/символьные токены (§, •, --- и т.п. без букв и цифр)
+    отбрасываются: в отчёте они только шумят.
+    """
     rows: list[dict] = []
     for item in compare_res.get("shared_vocabulary") or []:
         if not isinstance(item, dict):
             continue
-        forms = list(item.get("word_forms_a") or [])
-        for form in item.get("word_forms_b") or []:
-            if form not in forms:
-                forms.append(form)
+        lemma = _clean_text(item.get("lemma"))
+        if not _has_word_char(lemma):
+            continue
+        forms = _clean_forms(
+            list(item.get("word_forms_a") or []) + list(item.get("word_forms_b") or [])
+        )
         rows.append({
             "type": "shared",
-            "lemma": item.get("lemma") or "",
+            "lemma": lemma,
             "word_forms": ", ".join(forms),
             "freq_a": item.get("freq_a", 0),
             "freq_b": item.get("freq_b", 0),
@@ -263,11 +309,14 @@ def _comparison_vocabulary_rows(compare_res: dict) -> list[dict]:
         for item in compare_res.get(key) or []:
             if not isinstance(item, dict):
                 continue
+            lemma = _clean_text(item.get("lemma"))
+            if not _has_word_char(lemma):
+                continue
             freq = item.get("freq", 0)
             rows.append({
                 "type": vocab_type,
-                "lemma": item.get("lemma") or "",
-                "word_forms": ", ".join(item.get("word_forms") or []),
+                "lemma": lemma,
+                "word_forms": ", ".join(_clean_forms(item.get("word_forms"))),
                 "freq_a": freq if vocab_type == "unique_A" else 0,
                 "freq_b": freq if vocab_type == "unique_B" else 0,
             })

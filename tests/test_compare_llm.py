@@ -151,6 +151,7 @@ def test_save_verified_compare_items_and_dedup(db):
             "meaning": "Januar",
             "confidence": 0.95,
             "comment": "Австрицизм",
+            "region_confirmed": True,
         },
         {
             "lemma_a": "BMVg",
@@ -181,3 +182,85 @@ def test_save_verified_compare_items_and_dedup(db):
     assert db.query(SemanticShift).count() == 1
     assert db.query(RegionalWord).count() == 1
     assert db.query(ComparisonResult).count() == 8
+
+
+def test_region_review_flag_for_empty_lemma_a_and_country_mismatch():
+    # Пустой lemma_a — повод для проверки региона
+    item_empty = {
+        "lemma_a": "",
+        "lemma_b": "Jänner",
+        "kind": "regional_word",
+        "country": "AT",
+    }
+    reason = compare_llm.region_review_reason(item_empty, country_a="AT", country_b="DE")
+    assert reason is not None
+    assert compare_llm.REGION_REVIEW_FLAG in reason
+    assert "lemma_a пуст" in reason
+
+    # Общенемецкий термин Verfassungsschutz из DE-документа с регионом AT
+    item_false_at = {
+        "lemma_a": "Verfassungsschutz",
+        "lemma_b": "",
+        "kind": "regional_word",
+        "country": "AT",
+    }
+    reason_mismatch = compare_llm.region_review_reason(
+        item_false_at, country_a="DE", country_b="AT",
+    )
+    assert reason_mismatch is not None
+    assert compare_llm.REGION_REVIEW_FLAG in reason_mismatch
+    assert "документа A (DE)" in reason_mismatch
+
+    # Совпадающая страна документа для lemma_b — без пометки
+    item_ok = {
+        "lemma_a": "Aprikose",
+        "lemma_b": "Marille",
+        "kind": "regional_word",
+        "country": "AT",
+    }
+    assert compare_llm.region_review_reason(
+        item_ok, country_a="AT", country_b="AT",
+    ) is None
+
+    # Не regional_word — не проверяем
+    assert compare_llm.region_review_reason(
+        {"lemma_a": "", "lemma_b": "Marille", "kind": "lexical_pair", "country": "AT"},
+        country_a="AT", country_b="DE",
+    ) is None
+
+    marked = compare_llm.mark_region_review(
+        [item_empty, {"lemma_a": "Staatsschutz", "kind": "regional_word", "country": "AT"}],
+        country_a="AT", country_b="DE",
+    )
+    assert marked[0]["region_review"].startswith(compare_llm.REGION_REVIEW_FLAG)
+    assert marked[1]["region_review"] == ""
+
+
+def test_save_skips_unconfirmed_region_review_items(db):
+    items = [
+        {
+            "lemma_a": "Verfassungsschutz",
+            "lemma_b": "",
+            "kind": "regional_word",
+            "concept": "Ведомство безопасности",
+            "country": "AT",
+            "meaning": "Verfassungsschutz",
+            "confidence": 0.9,
+            "comment": "Ложный AT-термин из DE-документа",
+        },
+    ]
+    # Без подтверждения: ComparisonResult пишется, но не в regional_dictionary
+    first = compare_llm.save_verified_compare_items(
+        db, items, country_a="DE", country_b="AT",
+    )
+    assert first["comparison_results"] == 1
+    assert first["regional_dictionary"] == 0
+    assert db.query(RegionalWord).count() == 0
+
+    # С явным подтверждением региона элемент сохраняется
+    confirmed = [{**items[0], "region_confirmed": True}]
+    second = compare_llm.save_verified_compare_items(
+        db, confirmed, country_a="DE", country_b="AT",
+    )
+    assert second["regional_dictionary"] == 1
+    assert db.query(RegionalWord).count() == 1
