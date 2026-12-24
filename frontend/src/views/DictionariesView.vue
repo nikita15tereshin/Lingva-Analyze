@@ -1,36 +1,36 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { storeToRefs } from 'pinia'
 import { toast } from 'vue-sonner'
-import { BookOpen, LoaderCircle, Plus, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
+import { LoaderCircle, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { apiV1 } from '@/api/client'
 import type {
-  DictionaryCounts,
   LexicalPairDto,
   RegionalWordDto,
   SemanticShiftDto,
   SemanticShiftPayload,
 } from '@/api/types'
+import PageHeader from '@/components/PageHeader.vue'
+import { useReferenceStore } from '@/stores/reference'
 import { apiErrorMessage } from '@/lib/errors'
 
 type TabKey = 'regional' | 'pairs' | 'shifts'
 
-const counts = ref<DictionaryCounts | null>(null)
+const referenceStore = useReferenceStore()
+const { counts, wordsLoading, pairsLoading, shiftsLoading } = storeToRefs(referenceStore)
 const activeTab = ref<TabKey>('regional')
 
 const wordSearch = ref('')
 const words = ref<RegionalWordDto[]>([])
-const wordsLoading = ref(false)
 const newWord = reactive({ lemma: '', region: 'AT', standard_de: '' })
 const addingWord = ref(false)
 
 const pairSearch = ref('')
 const pairs = ref<LexicalPairDto[]>([])
-const pairsLoading = ref(false)
 const newPair = reactive({ concept: '', de_word: '', at_word: '', ch_word: '' })
 const addingPair = ref(false)
 
 const shifts = ref<SemanticShiftDto[]>([])
-const shiftsLoading = ref(false)
 const newShift = reactive({ word: '', country: 'DE', meaning: '', collocations: '' })
 const addingShift = ref(false)
 
@@ -40,60 +40,45 @@ const tabs = computed(() => [
   { key: 'shifts' as TabKey, label: 'Semantic shifts', count: counts.value?.SemanticShift ?? 0 },
 ])
 
-async function loadCounts() {
+async function loadCounts(force = false) {
   try {
-    const { data } = await apiV1.get<DictionaryCounts>('/dictionaries/counts')
-    counts.value = data
+    await referenceStore.loadCounts(force)
   } catch (error) {
     toast.error(`Не удалось получить счётчики: ${apiErrorMessage(error)}`)
   }
 }
 
-async function loadWords() {
-  wordsLoading.value = true
+async function loadWords(force = false) {
   try {
-    const { data } = await apiV1.get<RegionalWordDto[]>('/dictionaries/regional-words', {
-      params: { search: wordSearch.value.trim() },
-    })
-    words.value = data
+    words.value = await referenceStore.loadWords(wordSearch.value, force)
   } catch (error) {
     toast.error(`Ошибка загрузки регионализмов: ${apiErrorMessage(error)}`)
-  } finally {
-    wordsLoading.value = false
   }
 }
 
-async function loadPairs() {
-  pairsLoading.value = true
+async function loadPairs(force = false) {
   try {
-    const { data } = await apiV1.get<LexicalPairDto[]>('/dictionaries/lexical-pairs', {
-      params: { search: pairSearch.value.trim() },
-    })
-    pairs.value = data
+    pairs.value = await referenceStore.loadPairs(pairSearch.value, force)
   } catch (error) {
     toast.error(`Ошибка загрузки пар: ${apiErrorMessage(error)}`)
-  } finally {
-    pairsLoading.value = false
   }
 }
 
-async function loadShifts() {
-  shiftsLoading.value = true
+async function loadShifts(force = false) {
   try {
-    const { data } = await apiV1.get<SemanticShiftDto[]>('/semantic-shifts')
-    shifts.value = data
+    shifts.value = (await referenceStore.loadShifts(force)) ?? []
   } catch (error) {
     toast.error(`Ошибка загрузки semantic shifts: ${apiErrorMessage(error)}`)
-  } finally {
-    shiftsLoading.value = false
   }
 }
 
-async function loadAll() {
-  await Promise.all([loadCounts(), loadWords(), loadPairs(), loadShifts()])
+async function loadAll(force = false) {
+  await Promise.all([loadCounts(force), loadWords(force), loadPairs(force), loadShifts(force)])
 }
 
-onMounted(loadAll)
+onMounted(() => {
+  void loadAll()
+})
 
 async function addWord() {
   const lemma = newWord.lemma.trim()
@@ -111,7 +96,8 @@ async function addWord() {
     toast.success(`Регионализм «${lemma}» (${newWord.region}) сохранён`)
     newWord.lemma = ''
     newWord.standard_de = ''
-    await Promise.all([loadWords(), loadCounts()])
+    referenceStore.invalidateDictionaries()
+    await Promise.all([loadWords(true), loadCounts(true)])
   } catch (error) {
     toast.error(`Не удалось сохранить слово: ${apiErrorMessage(error)}`)
   } finally {
@@ -138,7 +124,8 @@ async function addPair() {
     newPair.de_word = ''
     newPair.at_word = ''
     newPair.ch_word = ''
-    await Promise.all([loadPairs(), loadCounts()])
+    referenceStore.invalidateDictionaries()
+    await Promise.all([loadPairs(true), loadCounts(true)])
   } catch (error) {
     toast.error(`Не удалось сохранить пару: ${apiErrorMessage(error)}`)
   } finally {
@@ -169,7 +156,8 @@ async function addShift() {
     newShift.word = ''
     newShift.meaning = ''
     newShift.collocations = ''
-    await Promise.all([loadShifts(), loadCounts()])
+    referenceStore.invalidateDictionaries()
+    await Promise.all([loadShifts(true), loadCounts(true)])
   } catch (error) {
     toast.error(`Не удалось сохранить shift: ${apiErrorMessage(error)}`)
   } finally {
@@ -181,7 +169,8 @@ async function deleteShift(id: number) {
   try {
     await apiV1.delete(`/semantic-shifts/${id}`)
     toast.success('Запись удалена')
-    await Promise.all([loadShifts(), loadCounts()])
+    referenceStore.invalidateDictionaries()
+    await Promise.all([loadShifts(true), loadCounts(true)])
   } catch (error) {
     toast.error(`Не удалось удалить: ${apiErrorMessage(error)}`)
   }
@@ -190,82 +179,64 @@ async function deleteShift(id: number) {
 
 <template>
   <div class="space-y-5">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="text-lg font-semibold">Словари</h1>
-        <p class="text-sm text-slate-500">Регионализмы, лексические пары и semantic shifts (P7).</p>
-      </div>
-      <button
-        type="button"
-        class="inline-flex h-9 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"
-        @click="loadAll"
-      >
-        <RefreshCw class="h-4 w-4" />
-        Обновить
-      </button>
-    </div>
+    <PageHeader title="Словари" subtitle="Регионализмы, лексические пары и semantic shifts (P7).">
+      <template #actions>
+        <button
+          type="button"
+          class="inline-flex h-8 items-center gap-2 rounded-md border border-hairline bg-white px-3 text-xs text-slate-600 hover:bg-slate-50"
+          @click="loadAll(true)"
+        >
+          <RefreshCw class="h-3.5 w-3.5" />
+          Обновить
+        </button>
+      </template>
+    </PageHeader>
 
-    <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between text-xs text-slate-500">
-          RegionalWord <BookOpen class="h-4 w-4 text-slate-400" />
-        </div>
-        <div class="mt-2 text-2xl font-semibold text-slate-800">
-          {{ counts?.RegionalWord ?? 0 }}
-        </div>
+    <div class="grid grid-cols-3 divide-x divide-slate-200 rounded-xl border border-hairline bg-white">
+      <div class="px-4 py-2.5">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">RegionalWord</div>
+        <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">{{ counts?.RegionalWord ?? 0 }}</div>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between text-xs text-slate-500">
-          LexicalPair <BookOpen class="h-4 w-4 text-slate-400" />
-        </div>
-        <div class="mt-2 text-2xl font-semibold text-slate-800">
-          {{ counts?.LexicalPair ?? 0 }}
-        </div>
+      <div class="px-4 py-2.5">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">LexicalPair</div>
+        <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">{{ counts?.LexicalPair ?? 0 }}</div>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between text-xs text-slate-500">
-          SemanticShift <BookOpen class="h-4 w-4 text-slate-400" />
-        </div>
-        <div class="mt-2 text-2xl font-semibold text-slate-800">
-          {{ counts?.SemanticShift ?? 0 }}
-        </div>
+      <div class="px-4 py-2.5">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">SemanticShift</div>
+        <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">{{ counts?.SemanticShift ?? 0 }}</div>
       </div>
     </div>
 
-    <div class="flex gap-1 border-b border-slate-200 text-sm">
+    <div class="flex gap-4 border-b border-hairline text-xs">
       <button
         v-for="tab in tabs"
         :key="tab.key"
         type="button"
-        class="rounded-t-md px-4 py-2"
-        :class="activeTab === tab.key ? 'border border-b-white border-slate-200 bg-white font-medium text-slate-900' : 'text-slate-500 hover:text-slate-800'"
+        class="-mb-px border-b-2 px-1 py-2"
+        :class="activeTab === tab.key ? 'border-accent font-medium text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'"
         @click="activeTab = tab.key"
       >
-        {{ tab.label }} ({{ tab.count }})
+        {{ tab.label }} <span class="ml-1 tabular-nums text-slate-500">{{ tab.count }}</span>
       </button>
     </div>
 
     <section v-if="activeTab === 'regional'" class="space-y-4">
       <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="flex flex-wrap items-end gap-2">
-          <label class="min-w-64 flex-1 text-xs text-slate-500">
-            Поиск по слову или значению
-            <input
-              v-model="wordSearch"
-              type="text"
-              placeholder="Marille, Aprikose…"
-              class="mt-1 h-9 w-full rounded-md border border-slate-200 px-3 text-sm text-slate-700"
-              @keyup.enter="loadWords"
-            />
-          </label>
+        <div class="flex flex-nowrap items-center gap-2">
+          <input
+            v-model="wordSearch"
+            type="text"
+            placeholder="Поиск по слову или значению"
+            class="h-9 min-w-0 flex-1 rounded-md border border-hairline px-3 text-sm text-slate-700"
+            @keyup.enter="loadWords()"
+          />
           <button
             type="button"
-            class="inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800"
+            class="inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
             :disabled="wordsLoading"
-            @click="loadWords"
+            @click="loadWords()"
           >
             <LoaderCircle v-if="wordsLoading" class="h-4 w-4 animate-spin" />
-            <Search v-else class="h-4 w-4" />
             Найти
           </button>
         </div>
@@ -300,10 +271,7 @@ async function deleteShift(id: number) {
       </div>
 
       <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
-          <Plus class="h-4 w-4" />
-          Добавить регионализм
-        </h2>
+        <h2 class="mb-3 text-sm font-semibold text-slate-700">Добавить регионализм</h2>
         <div class="grid gap-2 md:grid-cols-4">
           <input
             v-model="newWord.lemma"
@@ -327,12 +295,11 @@ async function deleteShift(id: number) {
         </div>
         <button
           type="button"
-          class="mt-3 inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+          class="mt-3 inline-flex h-9 items-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
           :disabled="addingWord"
           @click="addWord"
         >
           <LoaderCircle v-if="addingWord" class="h-4 w-4 animate-spin" />
-          <Plus v-else class="h-4 w-4" />
           Добавить слово
         </button>
       </div>
@@ -340,25 +307,21 @@ async function deleteShift(id: number) {
 
     <section v-else-if="activeTab === 'pairs'" class="space-y-4">
       <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="flex flex-wrap items-end gap-2">
-          <label class="min-w-64 flex-1 text-xs text-slate-500">
-            Поиск по понятию или слову
-            <input
-              v-model="pairSearch"
-              type="text"
-              placeholder="Вооруженные силы, Bundesheer…"
-              class="mt-1 h-9 w-full rounded-md border border-slate-200 px-3 text-sm text-slate-700"
-              @keyup.enter="loadPairs"
-            />
-          </label>
+        <div class="flex flex-nowrap items-center gap-2">
+          <input
+            v-model="pairSearch"
+            type="text"
+            placeholder="Поиск по понятию или слову"
+            class="h-9 min-w-0 flex-1 rounded-md border border-hairline px-3 text-sm text-slate-700"
+            @keyup.enter="loadPairs()"
+          />
           <button
             type="button"
-            class="inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800"
+            class="inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
             :disabled="pairsLoading"
-            @click="loadPairs"
+            @click="loadPairs()"
           >
             <LoaderCircle v-if="pairsLoading" class="h-4 w-4 animate-spin" />
-            <Search v-else class="h-4 w-4" />
             Найти
           </button>
         </div>
@@ -391,10 +354,7 @@ async function deleteShift(id: number) {
       </div>
 
       <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
-          <Plus class="h-4 w-4" />
-          Добавить лексическую пару
-        </h2>
+        <h2 class="mb-3 text-sm font-semibold text-slate-700">Добавить лексическую пару</h2>
         <div class="grid gap-2 md:grid-cols-4">
           <input
             v-model="newPair.concept"
@@ -423,12 +383,11 @@ async function deleteShift(id: number) {
         </div>
         <button
           type="button"
-          class="mt-3 inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+          class="mt-3 inline-flex h-9 items-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
           :disabled="addingPair"
           @click="addPair"
         >
           <LoaderCircle v-if="addingPair" class="h-4 w-4 animate-spin" />
-          <Plus v-else class="h-4 w-4" />
           Добавить пару
         </button>
       </div>
@@ -450,7 +409,7 @@ async function deleteShift(id: number) {
               </span>
               <button
                 type="button"
-                class="ml-auto rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                class="ml-auto rounded p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
                 title="Удалить"
                 @click="deleteShift(row.id)"
               >
@@ -458,7 +417,7 @@ async function deleteShift(id: number) {
               </button>
             </div>
             <p class="mt-1 text-xs text-slate-600">{{ row.meaning }}</p>
-            <p v-if="row.collocations.length" class="mt-1 text-xs text-slate-400">
+            <p v-if="row.collocations.length" class="mt-1 text-xs text-slate-500">
               коллокации: {{ row.collocations.join(', ') }}
             </p>
           </div>
@@ -469,10 +428,7 @@ async function deleteShift(id: number) {
       </div>
 
       <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
-          <Plus class="h-4 w-4" />
-          Добавить semantic shift
-        </h2>
+        <h2 class="mb-3 text-sm font-semibold text-slate-700">Добавить semantic shift</h2>
         <div class="grid gap-2 md:grid-cols-4">
           <input
             v-model="newShift.word"
@@ -503,12 +459,11 @@ async function deleteShift(id: number) {
         </div>
         <button
           type="button"
-          class="mt-3 inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+          class="mt-3 inline-flex h-9 items-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
           :disabled="addingShift"
           @click="addShift"
         >
           <LoaderCircle v-if="addingShift" class="h-4 w-4 animate-spin" />
-          <Plus v-else class="h-4 w-4" />
           Добавить shift
         </button>
       </div>

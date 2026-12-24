@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import VChart from 'vue-echarts'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import type { EChartsOption } from 'echarts'
 import {
   FlexRender,
@@ -12,38 +11,37 @@ import {
   tableFeatures,
   useTable,
 } from '@tanstack/vue-table'
+import { storeToRefs } from 'pinia'
 import { toast } from 'vue-sonner'
-import { BookOpen, Check, Columns2, FileText, RefreshCw } from 'lucide-vue-next'
-import { apiV1 } from '@/api/client'
-import type {
-  CorpusStatisticsDto,
-  DictionaryCounts,
-  DocumentDto,
-  ParameterDto,
-} from '@/api/types'
+import { RefreshCw } from 'lucide-vue-next'
+import type { DocumentDto } from '@/api/types'
+import PageHeader from '@/components/PageHeader.vue'
 import { useDocumentsStore } from '@/stores/documents'
+import { useReferenceStore } from '@/stores/reference'
 import { apiErrorMessage } from '@/lib/errors'
-import '@/lib/echarts'
+
+// ECharts грузим лениво: отдельный чанк подключается только при наличии данных графика.
+const VChart = defineAsyncComponent(async () => {
+  await import('@/lib/echarts')
+  const module = await import('vue-echarts')
+  return module.default
+})
 
 const docsStore = useDocumentsStore()
-const counts = ref<DictionaryCounts | null>(null)
-const parameters = ref<ParameterDto[]>([])
-const stats = ref<CorpusStatisticsDto | null>(null)
+const referenceStore = useReferenceStore()
+const { counts, parameters, corpusStats: stats } = storeToRefs(referenceStore)
 const loading = ref(false)
 const countryFilter = ref('')
 
-async function loadDashboard() {
+async function loadDashboard(force = false) {
   loading.value = true
   try {
-    await docsStore.fetchAll()
-    const [countsResp, paramsResp, statsResp] = await Promise.all([
-      apiV1.get<DictionaryCounts>('/dictionaries/counts'),
-      apiV1.get<ParameterDto[]>('/parameters'),
-      apiV1.get<CorpusStatisticsDto>('/statistics'),
+    await docsStore.ensureLoaded(force)
+    await Promise.all([
+      referenceStore.loadCounts(force),
+      referenceStore.loadParameters(force),
+      referenceStore.loadCorpusStats(force),
     ])
-    counts.value = countsResp.data
-    parameters.value = paramsResp.data
-    stats.value = statsResp.data
   } catch (error) {
     toast.error(`Ошибка загрузки дашборда: ${apiErrorMessage(error)}`)
   } finally {
@@ -51,7 +49,9 @@ async function loadDashboard() {
   }
 }
 
-onMounted(loadDashboard)
+onMounted(() => {
+  void loadDashboard()
+})
 
 const documents = computed(() => docsStore.items)
 const indexedCount = computed(
@@ -140,80 +140,57 @@ const hasChartData = computed(
 
 <template>
   <div class="space-y-5">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="text-lg font-semibold">Дашборд</h1>
-        <p class="text-sm text-slate-500">Сводка по корпусу, словарям и матрице параметров.</p>
-      </div>
-      <button
-        type="button"
-        class="inline-flex h-9 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"
-        :disabled="loading"
-        @click="loadDashboard"
-      >
-        <RefreshCw class="h-4 w-4" :class="{ 'animate-spin': loading }" />
-        Обновить
-      </button>
-    </div>
+    <PageHeader title="Дашборд" subtitle="Сводка по корпусу, словарям и матрице параметров.">
+      <template #actions>
+        <button
+          type="button"
+          class="inline-flex h-8 items-center gap-2 rounded-md border border-hairline bg-white px-3 text-xs text-slate-600 hover:bg-slate-50"
+          :disabled="loading"
+          @click="loadDashboard(true)"
+        >
+          <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loading }" />
+          Обновить
+        </button>
+      </template>
+    </PageHeader>
 
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between text-xs text-slate-500">
-          Документов <FileText class="h-4 w-4 text-slate-400" />
-        </div>
-        <div class="mt-2 text-2xl font-semibold text-slate-800">{{ documents.length }}</div>
+    <div class="grid grid-cols-2 divide-slate-200 rounded-xl border border-hairline bg-white sm:grid-cols-4 sm:divide-x">
+      <div class="px-4 py-2.5">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Документов</div>
+        <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">{{ documents.length }}</div>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between text-xs text-slate-500">
-          Проиндексировано <Check class="h-4 w-4 text-emerald-500" />
-        </div>
-        <div class="mt-2 text-2xl font-semibold text-slate-800">{{ indexedCount }}</div>
+      <div class="px-4 py-2.5">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Проиндексировано</div>
+        <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">{{ indexedCount }}</div>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between text-xs text-slate-500">
-          Предложений <FileText class="h-4 w-4 text-slate-400" />
-        </div>
-        <div class="mt-2 text-2xl font-semibold text-slate-800">{{ sentencesTotal }}</div>
+      <div class="px-4 py-2.5">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Предложений</div>
+        <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">{{ sentencesTotal }}</div>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between text-xs text-slate-500">
-          Параметров матрицы <Columns2 class="h-4 w-4 text-slate-400" />
-        </div>
-        <div class="mt-2 text-2xl font-semibold text-slate-800">{{ parameters.length }}</div>
+      <div class="px-4 py-2.5">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Параметров матрицы</div>
+        <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">{{ parameters.length }}</div>
       </div>
     </div>
 
-    <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between text-xs text-slate-500">
-          Регионализмы <BookOpen class="h-4 w-4 text-slate-400" />
-        </div>
-        <div class="mt-2 text-xl font-semibold text-slate-800">
-          {{ counts?.RegionalWord ?? 0 }}
-        </div>
+    <div class="grid grid-cols-3 divide-x divide-slate-200 rounded-xl border border-hairline bg-white">
+      <div class="px-4 py-2.5">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Регионализмы</div>
+        <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">{{ counts?.RegionalWord ?? 0 }}</div>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between text-xs text-slate-500">
-          Лексические пары <Columns2 class="h-4 w-4 text-slate-400" />
-        </div>
-        <div class="mt-2 text-xl font-semibold text-slate-800">
-          {{ counts?.LexicalPair ?? 0 }}
-        </div>
+      <div class="px-4 py-2.5">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Лексические пары</div>
+        <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">{{ counts?.LexicalPair ?? 0 }}</div>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="flex items-center justify-between text-xs text-slate-500">
-          Semantic shifts (P7) <BookOpen class="h-4 w-4 text-slate-400" />
-        </div>
-        <div class="mt-2 text-xl font-semibold text-slate-800">
-          {{ counts?.SemanticShift ?? 0 }}
-        </div>
+      <div class="px-4 py-2.5">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Semantic shifts (P7)</div>
+        <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">{{ counts?.SemanticShift ?? 0 }}</div>
       </div>
     </div>
 
-    <section class="rounded-xl border border-slate-200 bg-white p-4">
-      <div class="mb-3 flex items-center justify-between">
+    <section class="rounded-xl border border-hairline bg-white p-4">
+      <div class="mb-3">
         <h2 class="text-sm font-semibold text-slate-700">Попадания параметров по странам</h2>
-        <span class="text-xs text-slate-400">/api/v1/statistics</span>
       </div>
       <VChart v-if="hasChartData" class="h-80 w-full" :option="chartOption" autoresize />
       <p v-else class="py-10 text-center text-sm text-slate-500">
@@ -221,14 +198,14 @@ const hasChartData = computed(
       </p>
     </section>
 
-    <section class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+    <section class="overflow-hidden rounded-xl border border-hairline bg-white">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-2">
         <h2 class="text-sm font-semibold text-slate-700">Документы</h2>
         <label class="text-xs text-slate-500">
           Страна
           <select
             v-model="countryFilter"
-            class="ml-2 h-8 rounded-md border border-slate-200 bg-white px-2 text-sm text-slate-700"
+            class="ml-2 h-8 rounded-md border border-hairline bg-white px-2 text-sm text-slate-700"
           >
             <option value="">все ({{ documents.length }})</option>
             <option v-for="[country, count] in countryFacets" :key="country" :value="country">
@@ -243,7 +220,7 @@ const hasChartData = computed(
             <th
               v-for="header in headerGroup.headers"
               :key="header.id"
-              class="cursor-pointer select-none px-4 py-2 font-medium hover:text-slate-700"
+              class="cursor-pointer select-none px-3 py-1.5 font-medium hover:text-slate-700"
               @click="header.column.toggleSorting(header.column.getIsSorted() === 'asc')"
             >
               <FlexRender :header="header" />
@@ -254,7 +231,7 @@ const hasChartData = computed(
         </thead>
         <tbody class="divide-y divide-slate-100">
           <tr v-for="row in table.getRowModel().rows" :key="row.id" class="hover:bg-slate-50">
-            <td v-for="cell in row.getAllCells()" :key="cell.id" class="px-4 py-2 text-slate-700">
+            <td v-for="cell in row.getAllCells()" :key="cell.id" class="px-3 py-1.5 text-slate-700">
               <FlexRender :cell="cell" />
             </td>
           </tr>
@@ -262,7 +239,7 @@ const hasChartData = computed(
       </table>
       <p
         v-if="table.getRowModel().rows.length === 0"
-        class="px-4 py-8 text-center text-sm text-slate-500"
+        class="px-3 py-6 text-center text-sm text-slate-500"
       >
         Документов пока нет.
       </p>

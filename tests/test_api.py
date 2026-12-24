@@ -260,4 +260,5 @@ def test_spa_fallback_and_api_isolation():
     dashboard = client.get("/dashboard")
     assert dashboard.status_code == 200
     assert "text/html" in dashboard.headers["content-type"]
+    assert dashboard.headers.get("cache-control") == "no-cache"
 

@@ -33,9 +33,9 @@ function goUpload() {
 
 <template>
   <div class="flex min-h-screen bg-slate-50 text-slate-900">
-    <aside class="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white">
+    <aside class="flex w-60 shrink-0 flex-col border-r border-hairline bg-white">
       <div class="flex h-14 items-center gap-2 px-4">
-        <span class="inline-flex h-6 w-6 items-center justify-center rounded-md bg-slate-900 text-xs font-semibold text-white">
+        <span class="inline-flex h-6 w-6 items-center justify-center rounded-md bg-accent text-xs font-semibold text-white">
           L
         </span>
         <span class="text-sm font-semibold tracking-wide text-slate-800">
@@ -95,9 +95,9 @@ function goUpload() {
     </aside>
 
     <div class="flex min-w-0 flex-1 flex-col">
-      <header class="flex h-14 items-center gap-3 border-b border-slate-200 bg-white px-4">
+      <header class="flex h-14 items-center gap-3 border-b border-hairline bg-white px-4">
         <div class="relative w-full max-w-md">
-          <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
           <input
             v-model="search"
             type="search"
@@ -107,7 +107,7 @@ function goUpload() {
         </div>
         <button
           type="button"
-          class="ml-auto inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800"
+          class="ml-auto inline-flex h-9 items-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover"
           @click="goUpload"
         >
           <Upload class="h-4 w-4" />

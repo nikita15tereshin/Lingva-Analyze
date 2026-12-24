@@ -1,17 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { storeToRefs } from 'pinia'
 import { toast } from 'vue-sonner'
-import {
-  Download,
-  FileText,
-  ListFilter,
-  LoaderCircle,
-  Play,
-  Plus,
-  RefreshCw,
-  Search,
-  TriangleAlert,
-} from 'lucide-vue-next'
+import { LoaderCircle, Play, RefreshCw, TriangleAlert } from 'lucide-vue-next'
 import { apiV1 } from '@/api/client'
 import type {
   DisambiguateStats,
@@ -22,13 +13,16 @@ import type {
   PendingResponse,
   RunResultDto,
 } from '@/api/types'
+import PageHeader from '@/components/PageHeader.vue'
+import { useReferenceStore } from '@/stores/reference'
 import { apiErrorMessage, apiErrorStatus } from '@/lib/errors'
 import { highlightSegments } from '@/lib/highlight'
 import { downloadBlob } from '@/lib/download'
 
 const CUSTOM_QUERY_TYPES = ['LEMMA_SET', 'LEMMA_AND', 'WORD_REGEX', 'TEXT_REGEX']
 
-const params = ref<ParameterDto[]>([])
+const referenceStore = useReferenceStore()
+const { parameters: params } = storeToRefs(referenceStore)
 const selectedCode = ref('')
 const stats = ref<ParameterStatisticsDto | null>(null)
 const pending = ref<PendingResponse | null>(null)
@@ -111,11 +105,23 @@ function resetFilters() {
   filterResolution.value = ''
 }
 
-async function loadParameters() {
-  const { data } = await apiV1.get<ParameterDto[]>('/parameters')
-  params.value = data
-  if (!selectedCode.value || !data.some((param) => param.code === selectedCode.value)) {
-    selectedCode.value = data[0]?.code ?? ''
+function syncSelectedCode() {
+  if (!selectedCode.value || !params.value.some((param) => param.code === selectedCode.value)) {
+    selectedCode.value = params.value[0]?.code ?? ''
+  }
+}
+
+async function loadParameters(force = false) {
+  await referenceStore.loadParameters(force)
+  syncSelectedCode()
+}
+
+async function refreshAll() {
+  try {
+    await loadParameters(true)
+    await loadStats()
+  } catch (error) {
+    toast.error(`Ошибка обновления: ${apiErrorMessage(error)}`)
   }
 }
 
@@ -164,7 +170,7 @@ async function onSelectParam() {
 async function seedDefaults() {
   try {
     await apiV1.post('/parameters/seed')
-    await loadParameters()
+    await loadParameters(true)
     await loadStats()
     toast.success('Пресеты P1–P9 созданы')
   } catch (error) {
@@ -266,7 +272,7 @@ async function createParameter() {
     newParam.code = ''
     newParam.name = ''
     newParam.markers = ''
-    await loadParameters()
+    await loadParameters(true)
     selectedCode.value = code
     await onSelectParam()
   } catch (error) {
@@ -320,128 +326,113 @@ onMounted(async () => {
 
 <template>
   <div class="space-y-5">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="text-lg font-semibold">Матрица P1–P9</h1>
-        <p class="text-sm text-slate-500">
-          Прогон параметров по корпусу, статистика по странам и контексты попаданий.
-        </p>
-      </div>
-      <button
-        type="button"
-        class="inline-flex h-9 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"
-        :disabled="loading"
-        @click="loadStats"
-      >
-        <RefreshCw class="h-4 w-4" :class="{ 'animate-spin': loading }" />
-        Обновить
-      </button>
-    </div>
-
-    <div
-      v-if="params.length === 0"
-      class="rounded-xl border border-slate-200 bg-white p-6 text-center"
+    <PageHeader
+      title="Матрица P1–P9"
+      subtitle="Прогон параметров по корпусу, статистика по странам и контексты попаданий."
     >
-      <FileText class="mx-auto h-8 w-8 text-slate-300" />
-      <p class="mt-2 text-sm text-slate-500">Параметры матрицы не найдены.</p>
+      <template #actions>
+        <button
+          type="button"
+          class="inline-flex h-8 items-center gap-2 rounded-md border border-hairline bg-white px-3 text-xs text-slate-600 hover:bg-slate-50"
+          :disabled="loading"
+          @click="refreshAll"
+        >
+          <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loading }" />
+          Обновить
+        </button>
+      </template>
+    </PageHeader>
+
+    <div v-if="params.length === 0" class="rounded-xl border border-hairline bg-white p-6 text-center">
+      <p class="text-sm text-slate-500">Параметры матрицы не найдены.</p>
       <button
         type="button"
-        class="mt-3 inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800"
+        class="mt-3 inline-flex h-9 items-center rounded-md bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover"
         @click="seedDefaults"
       >
-        <Plus class="h-4 w-4" />
         Создать пресеты P1–P9
       </button>
     </div>
 
     <div v-else class="space-y-5">
-      <section class="rounded-xl border border-slate-200 bg-white p-4">
-        <div class="grid gap-3 md:grid-cols-[2fr_1fr]">
-          <label class="text-xs text-slate-500">
-            Параметр
-            <select
-              v-model="selectedCode"
-              class="mt-1 h-9 w-full rounded-md border border-slate-200 bg-white px-2 text-sm text-slate-700"
-              @change="onSelectParam"
-            >
-              <option v-for="param in params" :key="param.code" :value="param.code">
-                {{ param.code }} — {{ param.name }} ({{ param.query_type }})
-              </option>
-            </select>
-          </label>
-          <div class="flex items-end gap-2">
-            <button
-              type="button"
-              class="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-              :disabled="running"
-              @click="runSelected"
-            >
-              <LoaderCircle v-if="running" class="h-4 w-4 animate-spin" />
-              <Play v-else class="h-4 w-4" />
-              Запустить параметр
-            </button>
-            <button
-              type="button"
-              class="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-md border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              :disabled="runningAll"
-              @click="runAll"
-            >
-              <LoaderCircle v-if="runningAll" class="h-4 w-4 animate-spin" />
-              <Play v-else class="h-4 w-4" />
-              Вся матрица
-            </button>
-          </div>
-        </div>
-        <p v-if="progress" class="mt-2 text-xs text-slate-500">{{ progress }}</p>
-        <div class="mt-3 flex flex-wrap gap-2">
+      <section class="rounded-xl border border-hairline bg-white">
+        <div class="flex flex-nowrap items-center gap-2 overflow-x-auto px-3 py-2.5">
+          <select
+            v-model="selectedCode"
+            class="h-9 min-w-[260px] flex-1 rounded-md border border-hairline bg-white px-2 text-sm text-slate-700"
+            aria-label="Параметр матрицы"
+            @change="onSelectParam"
+          >
+            <option v-for="param in params" :key="param.code" :value="param.code">
+              {{ param.code }} — {{ param.name }} ({{ param.query_type }})
+            </option>
+          </select>
           <button
             type="button"
-            class="inline-flex h-8 items-center gap-2 rounded-md border border-slate-200 px-3 text-xs text-slate-700 hover:bg-slate-50"
+            class="inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+            :disabled="running"
+            @click="runSelected"
+          >
+            <LoaderCircle v-if="running" class="h-4 w-4 animate-spin" />
+            <Play v-else class="h-4 w-4" />
+            Запустить параметр
+          </button>
+          <button
+            type="button"
+            class="inline-flex h-9 shrink-0 items-center gap-2 rounded-md border border-hairline px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            :disabled="runningAll"
+            @click="runAll"
+          >
+            <LoaderCircle v-if="runningAll" class="h-4 w-4 animate-spin" />
+            <Play v-else class="h-4 w-4" />
+            Вся матрица
+          </button>
+          <span class="h-6 w-px shrink-0 bg-hairline" aria-hidden="true"></span>
+          <button
+            type="button"
+            class="inline-flex h-9 shrink-0 items-center rounded-md border border-hairline px-3 text-xs text-slate-700 hover:bg-slate-50"
             @click="downloadParameterCsv"
           >
-            <Download class="h-4 w-4" />
             CSV параметра
           </button>
           <button
             type="button"
-            class="inline-flex h-8 items-center gap-2 rounded-md border border-slate-200 px-3 text-xs text-slate-700 hover:bg-slate-50"
+            class="inline-flex h-9 shrink-0 items-center rounded-md border border-hairline px-3 text-xs text-slate-700 hover:bg-slate-50"
             @click="downloadAllCsv"
           >
-            <Download class="h-4 w-4" />
-            CSV всей матрицы
+            CSV матрицы
           </button>
           <button
             type="button"
-            class="inline-flex h-8 items-center gap-2 rounded-md border border-slate-200 px-3 text-xs text-slate-700 hover:bg-slate-50"
+            class="inline-flex h-9 shrink-0 items-center rounded-md border border-hairline px-3 text-xs text-slate-700 hover:bg-slate-50"
             @click="downloadWorkbook"
           >
-            <Download class="h-4 w-4" />
-            XLSX всей матрицы
+            XLSX матрицы
           </button>
         </div>
+        <p v-if="progress" class="border-t border-hairline px-3 py-1.5 text-xs text-slate-500">
+          {{ progress }}
+        </p>
       </section>
 
-      <section class="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
-          <Plus class="h-4 w-4" />
-          Добавить свой параметр
-        </h2>
+      <section class="rounded-xl border border-hairline bg-white p-4">
+        <h2 class="mb-3 text-sm font-semibold text-slate-700">Добавить свой параметр</h2>
         <div class="grid gap-2 md:grid-cols-4">
           <input
             v-model="newParam.code"
             type="text"
             placeholder="Код (CUSTOM-01)"
-            class="h-9 rounded-md border border-slate-200 px-3 text-sm text-slate-700"
+            class="h-9 rounded-md border border-hairline px-3 text-sm text-slate-700"
           />
           <input
             v-model="newParam.name"
             type="text"
             placeholder="Название"
-            class="h-9 rounded-md border border-slate-200 px-3 text-sm text-slate-700"
+            class="h-9 rounded-md border border-hairline px-3 text-sm text-slate-700"
           />
           <select
             v-model="newParam.query_type"
-            class="h-9 rounded-md border border-slate-200 bg-white px-2 text-sm text-slate-700"
+            class="h-9 rounded-md border border-hairline bg-white px-2 text-sm text-slate-700"
           >
             <option v-for="type in CUSTOM_QUERY_TYPES" :key="type" :value="type">
               {{ type }}
@@ -451,24 +442,23 @@ onMounted(async () => {
             v-model="newParam.markers"
             type="text"
             placeholder="Маркеры через запятую"
-            class="h-9 rounded-md border border-slate-200 px-3 text-sm text-slate-700"
+            class="h-9 rounded-md border border-hairline px-3 text-sm text-slate-700"
           />
         </div>
         <button
           type="button"
-          class="mt-3 inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+          class="mt-3 inline-flex h-9 items-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
           :disabled="creating"
           @click="createParameter"
         >
           <LoaderCircle v-if="creating" class="h-4 w-4 animate-spin" />
-          <Plus v-else class="h-4 w-4" />
           Сохранить параметр
         </button>
       </section>
 
       <div v-if="stats && selectedParam" class="space-y-5">
-        <div class="grid gap-3 lg:grid-cols-3">
-          <section class="rounded-xl border border-slate-200 bg-white p-4">
+        <div class="grid divide-slate-200 rounded-xl border border-hairline bg-white lg:grid-cols-3 lg:divide-x">
+          <section class="p-4">
             <h2 class="mb-3 text-sm font-semibold text-slate-700">Попадания по странам</h2>
             <div v-if="stats.by_country.length" class="space-y-2">
               <div v-for="row in stats.by_country" :key="row.country">
@@ -476,9 +466,9 @@ onMounted(async () => {
                   <span>{{ row.country }}</span>
                   <span class="tabular-nums">{{ row.hits }}</span>
                 </div>
-                <div class="mt-1 h-2 overflow-hidden rounded bg-slate-100">
+                <div class="mt-1 h-1.5 overflow-hidden rounded bg-slate-100">
                   <div
-                    class="h-2 rounded bg-slate-700"
+                    class="h-1.5 rounded bg-accent"
                     :style="{ width: `${Math.round((row.hits / maxCountryHits) * 100)}%` }"
                   ></div>
                 </div>
@@ -487,7 +477,7 @@ onMounted(async () => {
             <p v-else class="text-xs text-slate-500">Попаданий нет — запустите параметр.</p>
           </section>
 
-          <section class="rounded-xl border border-slate-200 bg-white p-4">
+          <section class="p-4">
             <h2 class="mb-3 text-sm font-semibold text-slate-700">По маркерам</h2>
             <div v-if="stats.by_marker.length" class="space-y-1 text-xs text-slate-600">
               <div
@@ -495,14 +485,14 @@ onMounted(async () => {
                 :key="row.marker"
                 class="flex justify-between gap-2"
               >
-                <span class="truncate">{{ row.marker }}</span>
-                <span class="tabular-nums">{{ row.hits }}</span>
+                <span class="wrap-anywhere">{{ row.marker }}</span>
+                <span class="shrink-0 tabular-nums">{{ row.hits }}</span>
               </div>
             </div>
             <p v-else class="text-xs text-slate-500">Маркеров нет.</p>
           </section>
 
-          <section class="rounded-xl border border-slate-200 bg-white p-4">
+          <section class="p-4">
             <h2 class="mb-3 text-sm font-semibold text-slate-700">Разрешение вхождений</h2>
             <dl class="space-y-1 text-xs text-slate-600">
               <div class="flex justify-between">
@@ -534,18 +524,20 @@ onMounted(async () => {
           class="rounded-xl border border-amber-200 bg-amber-50 p-4"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="flex items-center gap-2 text-sm font-semibold text-amber-800">
-              <Search class="h-4 w-4" />
-              Спорные вхождения (P7, llm_pending): {{ pending?.total ?? 0 }}
+            <h2 class="flex items-center gap-2 text-sm font-semibold text-amber-900">
+              <TriangleAlert class="h-4 w-4" />
+              P7 · Спорные вхождения: {{ pending?.total ?? 0 }}
+              <span class="rounded border border-amber-300 px-1.5 py-0.5 text-[11px] font-normal">
+                {{ (pending?.total ?? 0) > 0 ? 'ожидает LLM-разбора' : 'обработано' }}
+              </span>
             </h2>
             <button
               type="button"
-              class="inline-flex h-8 items-center gap-2 rounded-md border border-amber-300 bg-white px-3 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+              class="inline-flex h-8 items-center gap-2 rounded-md border border-amber-300 bg-white px-3 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
               :disabled="disambiguating || (pending?.total ?? 0) === 0"
               @click="disambiguate"
             >
               <LoaderCircle v-if="disambiguating" class="h-4 w-4 animate-spin" />
-              <TriangleAlert v-else class="h-4 w-4" />
               Разобрать через LLM
             </button>
           </div>
@@ -553,31 +545,31 @@ onMounted(async () => {
             <div
               v-for="item in pendingWithSegments"
               :key="item.hit_id"
-              class="rounded-lg bg-white p-2 text-xs text-slate-700"
+              class="rounded-md border border-amber-200 bg-white p-2 text-xs text-slate-700"
             >
-              <p class="leading-relaxed">
+              <p class="wrap-anywhere leading-relaxed">
                 <span
                   v-for="(seg, idx) in item.segments"
                   :key="idx"
                   :class="seg.highlight ? 'rounded bg-amber-200 px-0.5 text-slate-900' : ''"
                 >{{ seg.text }}</span>
               </p>
-              <p class="mt-1 text-slate-400">
+              <p class="mt-1 tabular-nums text-slate-500">
                 #{{ item.hit_id }} · {{ item.document_country || '—' }} · {{ item.marker || '' }}
               </p>
             </div>
           </div>
-          <p v-else class="mt-2 text-xs text-amber-800">
-            Спорных вхождений нет — правила закрыли все случаи.
+          <p v-else class="mt-2 text-xs text-amber-900">
+            Спорных вхождений нет — правила и LLM закрыли все случаи.
           </p>
         </section>
 
-        <section class="rounded-xl border border-slate-200 bg-white">
-          <div class="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-3">
-            <ListFilter class="h-4 w-4 text-slate-400" />
+        <section class="rounded-xl border border-hairline bg-white">
+          <div class="flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-hairline px-3 py-2">
             <select
               v-model="filterCountry"
-              class="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700"
+              class="h-8 shrink-0 rounded-md border border-hairline bg-white px-2 text-xs text-slate-700"
+              aria-label="Фильтр по стране"
             >
               <option value="">Страна: все</option>
               <option v-for="facet in countryFacets" :key="facet.value" :value="facet.value">
@@ -586,7 +578,8 @@ onMounted(async () => {
             </select>
             <select
               v-model="filterDocument"
-              class="h-8 max-w-52 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700"
+              class="h-8 max-w-52 shrink-0 rounded-md border border-hairline bg-white px-2 text-xs text-slate-700"
+              aria-label="Фильтр по документу"
             >
               <option value="">Документ: все</option>
               <option v-for="facet in documentFacets" :key="facet.value" :value="facet.value">
@@ -595,7 +588,8 @@ onMounted(async () => {
             </select>
             <select
               v-model="filterMarker"
-              class="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700"
+              class="h-8 shrink-0 rounded-md border border-hairline bg-white px-2 text-xs text-slate-700"
+              aria-label="Фильтр по маркеру"
             >
               <option value="">Маркер: все</option>
               <option v-for="facet in markerFacets" :key="facet.value" :value="facet.value">
@@ -604,42 +598,54 @@ onMounted(async () => {
             </select>
             <select
               v-model="filterResolution"
-              class="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700"
+              class="h-8 shrink-0 rounded-md border border-hairline bg-white px-2 text-xs text-slate-700"
+              aria-label="Фильтр по разрешению"
             >
               <option value="">Разрешение: все</option>
               <option v-for="facet in resolutionFacets" :key="facet.value" :value="facet.value">
                 {{ facet.value }} ({{ facet.count }})
               </option>
             </select>
-            <span class="ml-auto text-xs text-slate-400">
+            <span class="ml-auto shrink-0 text-xs tabular-nums text-slate-500">
               показано {{ hitsWithSegments.length }} из {{ hits.length }}
             </span>
           </div>
-          <div class="space-y-2 p-4">
-            <p v-if="hitsWithSegments.length === 0" class="text-sm text-slate-500">
+          <div class="overflow-x-auto">
+            <table class="min-w-full divide-y divide-slate-200 text-sm">
+              <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th class="px-3 py-1.5 font-medium">Документ</th>
+                  <th class="px-3 py-1.5 font-medium">Страна</th>
+                  <th class="px-3 py-1.5 font-medium">Маркер</th>
+                  <th class="px-3 py-1.5 font-medium">Форма</th>
+                  <th class="px-3 py-1.5 font-medium">Разрешение</th>
+                  <th class="px-3 py-1.5 font-medium">Контекст</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                <tr
+                  v-for="(hit, index) in hitsWithSegments"
+                  :key="index"
+                  class="align-top hover:bg-slate-50"
+                >
+                  <td class="px-3 py-1.5 text-slate-700">{{ hit.document }}</td>
+                  <td class="px-3 py-1.5 text-slate-600">{{ hit.country || '—' }}</td>
+                  <td class="px-3 py-1.5 text-slate-600">{{ hit.marker || '—' }}</td>
+                  <td class="px-3 py-1.5 text-slate-600">{{ hit.word_form || '—' }}</td>
+                  <td class="px-3 py-1.5 text-slate-600">{{ hit.resolution || '—' }}</td>
+                  <td class="wrap-anywhere px-3 py-1.5 text-slate-700">
+                    <span
+                      v-for="(seg, sIdx) in hit.segments"
+                      :key="sIdx"
+                      :class="seg.highlight ? 'rounded bg-amber-200 px-0.5 text-slate-900' : ''"
+                    >{{ seg.text }}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-if="hitsWithSegments.length === 0" class="px-3 py-6 text-sm text-slate-500">
               Попаданий нет.
             </p>
-            <div
-              v-for="(hit, index) in hitsWithSegments"
-              :key="index"
-              class="rounded-lg border border-slate-200 p-3"
-            >
-              <p class="text-sm leading-relaxed text-slate-700">
-                <span
-                  v-for="(seg, sIdx) in hit.segments"
-                  :key="sIdx"
-                  :class="seg.highlight ? 'rounded bg-amber-200 px-0.5 text-slate-900' : ''"
-                >{{ seg.text }}</span>
-              </p>
-              <p class="mt-1 flex flex-wrap gap-2 text-xs text-slate-400">
-                <span>{{ hit.document }}</span>
-                <span v-if="hit.country">· {{ hit.country }}</span>
-                <span v-if="hit.code">· {{ hit.code }}</span>
-                <span v-if="hit.marker">· маркер: {{ hit.marker }}</span>
-                <span v-if="hit.word_form">· форма: {{ hit.word_form }}</span>
-                <span v-if="hit.resolution">· {{ hit.resolution }}</span>
-              </p>
-            </div>
           </div>
         </section>
       </div>

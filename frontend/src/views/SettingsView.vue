@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { toast } from 'vue-sonner'
-import { LoaderCircle, Save } from 'lucide-vue-next'
+import { LoaderCircle } from 'lucide-vue-next'
 import { apiV1 } from '@/api/client'
 import type { LLMSettingsPayload, LLMSettingsView } from '@/api/types'
+import PageHeader from '@/components/PageHeader.vue'
 import { apiErrorMessage } from '@/lib/errors'
 
 const view = ref<LLMSettingsView | null>(null)
@@ -55,14 +56,12 @@ async function saveSettings() {
 
 <template>
   <div class="space-y-5">
-    <div>
-      <h1 class="text-lg font-semibold">Настройки LLM</h1>
-      <p class="text-sm text-slate-500">
-        Провайдер, модель и API-ключ для LLM-контура (ключ хранится на сервере).
-      </p>
-    </div>
+    <PageHeader
+      title="Настройки LLM"
+      subtitle="Провайдер, модель и API-ключ для LLM-контура (ключ хранится на сервере)."
+    />
 
-    <section class="max-w-2xl rounded-xl border border-slate-200 bg-white p-5">
+    <section class="max-w-2xl rounded-xl border border-hairline bg-white p-5">
       <div class="space-y-4">
         <label class="block text-xs text-slate-500">
           Провайдер
@@ -111,12 +110,11 @@ async function saveSettings() {
       <div class="mt-5 flex justify-end">
         <button
           type="button"
-          class="inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+          class="inline-flex h-9 items-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
           :disabled="saving || loading"
           @click="saveSettings"
         >
           <LoaderCircle v-if="saving" class="h-4 w-4 animate-spin" />
-          <Save v-else class="h-4 w-4" />
           Сохранить настройки
         </button>
       </div>

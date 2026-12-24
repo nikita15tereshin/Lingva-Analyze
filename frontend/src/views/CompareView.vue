@@ -7,6 +7,7 @@ import { Download, LoaderCircle, Save, Search, TriangleAlert } from 'lucide-vue-
 import { apiV1 } from '@/api/client'
 import type { CompareResponse, SaveCompareResponse, UniqueSampleItem } from '@/api/types'
 import DocumentContextPane from '@/components/DocumentContextPane.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import { useDocumentsStore } from '@/stores/documents'
 import {
   REGION_REVIEW_FLAG,
@@ -17,8 +18,22 @@ import {
   regionReviewReason,
   splitLlmForUi,
 } from '@/lib/compare'
-import { diffHighlight, highlightSegments } from '@/lib/highlight'
+import { diffHighlight, highlightSegments, type HighlightSegment } from '@/lib/highlight'
 import { apiErrorMessage } from '@/lib/errors'
+
+interface PaneSample {
+  lemma: string
+  freq?: number
+  word_forms?: string[]
+  contextSegments: HighlightSegment[][]
+  fromFindings?: boolean
+}
+
+interface ActiveFocus {
+  key: string
+  lemmaA: string | null
+  lemmaB: string | null
+}
 
 const docsStore = useDocumentsStore()
 
@@ -31,12 +46,14 @@ const error = ref('')
 const result = ref<CompareResponse | null>(null)
 const activeTab = ref<'pairs' | 'ortho' | 'regional'>('pairs')
 const filterQuery = ref('')
+const relationFilter = ref('')
 const confirmRegion = ref(false)
 const saving = ref(false)
 const downloading = ref(false)
+const activeFocus = ref<ActiveFocus | null>(null)
 
 onMounted(() => {
-  void docsStore.fetchAll()
+  void docsStore.ensureLoaded()
 })
 
 const compare = computed(() => result.value?.compare ?? null)
@@ -55,16 +72,61 @@ const regional = computed(() =>
   compare.value ? regionalRows(compare.value, split.value.regional) : [],
 )
 
-function samplesWithContexts(samples: UniqueSampleItem[] | undefined) {
-  return (samples ?? []).map((item) => ({
+const relationTypes = computed(() =>
+  Array.from(new Set(pairRows.value.map((row) => row.relation_type).filter(Boolean))).sort(),
+)
+
+const findingLemmasA = computed(() =>
+  Array.from(
+    new Set([
+      ...pairRows.value.map((row) => row.lemma_a),
+      ...regional.value.filter((row) => row.side === 'A').map((row) => row.lemma),
+    ]),
+  ),
+)
+const findingLemmasB = computed(() =>
+  Array.from(
+    new Set([
+      ...pairRows.value.map((row) => row.lemma_b),
+      ...regional.value.filter((row) => row.side === 'B').map((row) => row.lemma),
+    ]),
+  ),
+)
+
+function buildPaneSamples(
+  samples: UniqueSampleItem[] | undefined,
+  extraLemmas: string[],
+): PaneSample[] {
+  const items: PaneSample[] = (samples ?? []).map((item) => ({
     ...item,
     contextSegments: (item.contexts ?? []).map((context) =>
       highlightSegments(context, [item.lemma, ...(item.word_forms ?? [])]),
     ),
   }))
+  const seen = new Set(items.map((item) => item.lemma.toLowerCase()))
+  for (const lemma of extraLemmas) {
+    const clean = (lemma ?? '').trim()
+    if (!clean) continue
+    const key = clean.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    items.push({ lemma: clean, contextSegments: [], fromFindings: true })
+  }
+  return items
 }
-const samplesA = computed(() => samplesWithContexts(compare.value?.unique_a_sample))
-const samplesB = computed(() => samplesWithContexts(compare.value?.unique_b_sample))
+
+const samplesA = computed(() =>
+  buildPaneSamples(compare.value?.unique_a_sample, [
+    ...findingLemmasA.value,
+    ...ortho.value.map((row) => row.word_a),
+  ]),
+)
+const samplesB = computed(() =>
+  buildPaneSamples(compare.value?.unique_b_sample, [
+    ...findingLemmasB.value,
+    ...ortho.value.map((row) => row.word_b),
+  ]),
+)
 
 const normalizedFilter = computed(() => filterQuery.value.trim().toLowerCase())
 
@@ -74,12 +136,14 @@ function matches(values: Array<string | number | null | undefined>, query: strin
 }
 
 const filteredPairs = computed(() =>
-  pairRows.value.filter((row) =>
-    matches(
-      [row.lemma_a, row.lemma_b, row.relation_type, row.concept, row.meaning, row.comment],
-      normalizedFilter.value,
-    ),
-  ),
+  pairRows.value
+    .filter((row) =>
+      matches(
+        [row.lemma_a, row.lemma_b, row.relation_type, row.concept, row.meaning, row.comment],
+        normalizedFilter.value,
+      ),
+    )
+    .filter((row) => !relationFilter.value || row.relation_type === relationFilter.value),
 )
 const filteredOrtho = computed(() =>
   ortho.value.filter((row) => matches([row.word_a, row.word_b], normalizedFilter.value)),
@@ -91,16 +155,24 @@ const filteredRegional = computed(() =>
 )
 
 const pairsWithSegments = computed(() =>
-  filteredPairs.value.map((row) => ({
+  filteredPairs.value.map((row, index) => ({
     ...row,
+    key: `pair-${row.lemma_a}-${row.lemma_b}-${index}`,
     contextASegments: highlightSegments(row.context_a, [row.lemma_a]),
     contextBSegments: highlightSegments(row.context_b, [row.lemma_b]),
   })),
 )
 const orthoWithDiff = computed(() =>
-  filteredOrtho.value.map((row) => ({
+  filteredOrtho.value.map((row, index) => ({
     ...row,
+    key: `ortho-${row.word_a}-${row.word_b}-${index}`,
     diff: diffHighlight(row.word_a, row.word_b),
+  })),
+)
+const regionalWithKeys = computed(() =>
+  filteredRegional.value.map((row, index) => ({
+    ...row,
+    key: `regional-${row.side}-${row.lemma}-${index}`,
   })),
 )
 
@@ -111,6 +183,29 @@ const flaggedItems = computed(() => {
   if (!items) return []
   return items.filter((item) => regionReviewReason(item, countryA.value, countryB.value))
 })
+
+const saveDisabledReason = computed(() => {
+  if (!llmItems.value || llmItems.value.length === 0) {
+    return 'LLM-результатов нет — сохранять нечего'
+  }
+  if (flaggedItems.value.length > 0 && !confirmRegion.value) {
+    return 'Подтвердите региональную привязку помеченных элементов'
+  }
+  return ''
+})
+
+const saveDisabled = computed(() => saving.value || Boolean(saveDisabledReason.value))
+
+function swapDocuments() {
+  const previousA = docAId.value
+  docAId.value = docBId.value
+  docBId.value = previousA
+  activeFocus.value = null
+}
+
+function focusFinding(key: string, lemmaA: string | null, lemmaB: string | null) {
+  activeFocus.value = { key, lemmaA, lemmaB }
+}
 
 async function runCompare() {
   if (!docAId.value || !docBId.value) {
@@ -125,6 +220,8 @@ async function runCompare() {
   error.value = ''
   confirmRegion.value = false
   filterQuery.value = ''
+  relationFilter.value = ''
+  activeFocus.value = null
   try {
     const { data } = await apiV1.post<CompareResponse>('/compare', {
       doc_a_id: docAId.value,
@@ -202,23 +299,25 @@ async function saveToDictionary() {
 function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
   activeTab.value = tab
   filterQuery.value = ''
+  relationFilter.value = ''
+  activeFocus.value = null
 }
 </script>
 
 <template>
-  <div class="space-y-5">
-    <div>
-      <h1 class="text-lg font-semibold">Сравнение документов</h1>
-      <p class="text-sm text-slate-500">DE / AT / CH: пары A↔B, орфография ß↔ss, регионализмы.</p>
-    </div>
+  <div class="space-y-4">
+    <PageHeader
+      title="Сравнение документов"
+      subtitle="DE / AT / CH: пары A↔B, орфография ß↔ss, регионализмы."
+    />
 
-    <section class="rounded-xl border border-slate-200 bg-white p-4">
-      <div class="grid gap-3 md:grid-cols-2">
-        <label class="text-xs text-slate-500">
-          Документ A
+    <section class="rounded-xl border border-hairline bg-white">
+      <div class="flex flex-nowrap items-center gap-2 overflow-x-auto px-3 py-2.5">
+        <label class="flex min-w-[190px] flex-1 items-center gap-2 text-xs text-slate-500">
+          <span class="shrink-0 font-medium text-slate-600">A</span>
           <select
             v-model="docAId"
-            class="mt-1 h-9 w-full rounded-md border border-slate-200 bg-white px-2 text-sm text-slate-700"
+            class="h-9 min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 text-sm text-slate-700"
           >
             <option :value="null">выберите документ…</option>
             <option v-for="doc in docsStore.items" :key="doc.id" :value="doc.id">
@@ -226,11 +325,20 @@ function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
             </option>
           </select>
         </label>
-        <label class="text-xs text-slate-500">
-          Документ B
+        <button
+          type="button"
+          class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 text-base text-slate-600 hover:bg-slate-50"
+          title="Поменять A и B"
+          aria-label="Поменять A и B"
+          @click="swapDocuments"
+        >
+          ⇄
+        </button>
+        <label class="flex min-w-[190px] flex-1 items-center gap-2 text-xs text-slate-500">
+          <span class="shrink-0 font-medium text-slate-600">B</span>
           <select
             v-model="docBId"
-            class="mt-1 h-9 w-full rounded-md border border-slate-200 bg-white px-2 text-sm text-slate-700"
+            class="h-9 min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 text-sm text-slate-700"
           >
             <option :value="null">выберите документ…</option>
             <option v-for="doc in docsStore.items" :key="doc.id" :value="doc.id">
@@ -238,26 +346,28 @@ function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
             </option>
           </select>
         </label>
-      </div>
-      <div class="mt-3 flex flex-wrap items-center gap-4">
-        <label class="inline-flex items-center gap-2 text-sm text-slate-600">
+        <span class="hidden h-6 w-px bg-slate-200 sm:block" aria-hidden="true"></span>
+        <label class="inline-flex items-center gap-2 text-xs text-slate-600">
           <input v-model="useLlm" type="checkbox" class="h-4 w-4 rounded border-slate-300" />
-          Проверить кандидатов через LLM
+          LLM-проверка
         </label>
-        <label class="inline-flex items-center gap-2 text-xs text-slate-500">
-          Лимит терминов на сторону
+        <label
+          class="inline-flex items-center gap-2 text-xs text-slate-500"
+          title="Лимит терминов на сторону (0–280)"
+        >
+          Лимит
           <input
             v-model.number="limit"
             type="number"
             min="0"
             max="280"
             :disabled="!useLlm"
-            class="h-9 w-24 rounded-md border border-slate-200 bg-white px-2 text-sm text-slate-700 disabled:bg-slate-100"
+            class="h-9 w-20 rounded-md border border-slate-200 bg-white px-2 text-sm tabular-nums text-slate-700 disabled:bg-slate-100"
           />
         </label>
         <button
           type="button"
-          class="ml-auto inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+          class="inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
           :disabled="running"
           @click="runCompare"
         >
@@ -265,49 +375,59 @@ function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
           Запустить сравнение
         </button>
       </div>
-      <p v-if="error" class="mt-3 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-600">
+      <p v-if="error" class="border-t border-rose-100 bg-rose-50 px-3 py-2 text-sm text-rose-700">
         {{ error }}
       </p>
     </section>
 
     <div v-if="compare" class="space-y-4">
-      <div class="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <div class="rounded-xl border border-slate-200 bg-white p-3">
-          <div class="text-xs text-slate-500">Общих лемм</div>
-          <div class="mt-1 text-xl font-semibold text-slate-800">{{ compare.shared_total }}</div>
+      <div class="grid grid-cols-2 divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-x">
+        <div class="px-4 py-2.5">
+          <div class="text-[11px] uppercase tracking-wide text-slate-500">Общих</div>
+          <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">
+            {{ compare.shared_total }}
+          </div>
         </div>
-        <div class="rounded-xl border border-slate-200 bg-white p-3">
-          <div class="text-xs text-slate-500">Уникальных A</div>
-          <div class="mt-1 text-xl font-semibold text-slate-800">{{ compare.unique_a_total }}</div>
+        <div class="px-4 py-2.5">
+          <div class="text-[11px] uppercase tracking-wide text-slate-500">Уникальных A</div>
+          <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">
+            {{ compare.unique_a_total }}
+          </div>
         </div>
-        <div class="rounded-xl border border-slate-200 bg-white p-3">
-          <div class="text-xs text-slate-500">Уникальных B</div>
-          <div class="mt-1 text-xl font-semibold text-slate-800">{{ compare.unique_b_total }}</div>
+        <div class="px-4 py-2.5">
+          <div class="text-[11px] uppercase tracking-wide text-slate-500">Уникальных B</div>
+          <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">
+            {{ compare.unique_b_total }}
+          </div>
         </div>
-        <div class="rounded-xl border border-slate-200 bg-white p-3">
-          <div class="text-xs text-slate-500">Пары / Орфография / Регионализмы</div>
-          <div class="mt-1 text-xl font-semibold text-slate-800">
+        <div class="px-4 py-2.5">
+          <div class="text-[11px] uppercase tracking-wide text-slate-500">Находок P/O/R</div>
+          <div class="mt-0.5 text-lg font-semibold tabular-nums text-slate-800">
             {{ pairRows.length }} / {{ ortho.length }} / {{ regional.length }}
           </div>
         </div>
       </div>
 
-      <div class="h-[640px] overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <div class="h-[660px] overflow-hidden rounded-xl border border-slate-200 bg-white">
         <Splitpanes class="h-full">
           <Pane :size="24" min-size="12">
             <DocumentContextPane
-              title="Документ A"
+              label="A"
               :document-name="compare.doc_a.display_name"
               :country="compare.doc_a.country"
               :samples="samplesA"
+              :active-lemma="activeFocus?.lemmaA ?? null"
+              :finding-lemmas="findingLemmasA"
             />
           </Pane>
           <Pane :size="24" min-size="12">
             <DocumentContextPane
-              title="Документ B"
+              label="B"
               :document-name="compare.doc_b.display_name"
               :country="compare.doc_b.country"
               :samples="samplesB"
+              :active-lemma="activeFocus?.lemmaB ?? null"
+              :finding-lemmas="findingLemmasB"
             />
           </Pane>
           <Pane :size="52" min-size="30">
@@ -315,37 +435,54 @@ function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
               <div class="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2">
                 <button
                   type="button"
-                  class="inline-flex h-8 items-center gap-2 rounded-md border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                  :disabled="downloading"
+                  class="inline-flex h-8 items-center gap-2 rounded-md border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  :disabled="downloading || !result"
+                  :title="result ? 'Скачать XLSX-отчёт из кэша run_id' : 'Сначала выполните сравнение'"
                   @click="downloadXlsx"
                 >
                   <LoaderCircle v-if="downloading" class="h-4 w-4 animate-spin" />
                   <Download v-else class="h-4 w-4" />
-                  Скачать .xlsx
+                  {{ downloading ? 'Готовим .xlsx…' : 'Скачать .xlsx' }}
                 </button>
                 <button
                   type="button"
-                  class="inline-flex h-8 items-center gap-2 rounded-md bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-                  :disabled="saving || !llmItems || llmItems.length === 0"
+                  class="inline-flex h-8 items-center gap-2 rounded-md bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  :disabled="saveDisabled"
+                  :title="saveDisabledReason || 'Сохранить подтверждённые находки в справочники БД'"
                   @click="saveToDictionary"
                 >
                   <LoaderCircle v-if="saving" class="h-4 w-4 animate-spin" />
                   <Save v-else class="h-4 w-4" />
-                  Сохранить в словарь БД
+                  {{ saving ? 'Сохраняем…' : 'Сохранить в словарь БД' }}
                 </button>
-                <div class="relative ml-auto w-48">
-                  <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <div class="relative ml-auto w-44">
+                  <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
                   <input
                     v-model="filterQuery"
                     type="search"
-                    placeholder="фильтр…"
+                    placeholder="Поиск по находкам…"
                     class="h-8 w-full rounded-md border border-slate-200 pl-7 pr-2 text-xs text-slate-700"
                   />
                 </div>
+                <select
+                  v-if="activeTab === 'pairs' && relationTypes.length"
+                  v-model="relationFilter"
+                  class="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                  aria-label="Фильтр по типу связи"
+                >
+                  <option value="">Все типы</option>
+                  <option v-for="type in relationTypes" :key="type" :value="type">{{ type }}</option>
+                </select>
               </div>
+              <p
+                v-if="saveDisabledReason"
+                class="border-b border-slate-100 px-3 py-1.5 text-[11px] text-slate-500"
+              >
+                {{ saveDisabledReason }}
+              </p>
 
               <div v-if="flaggedItems.length > 0" class="border-b border-amber-200 bg-amber-50 px-3 py-2">
-                <div class="flex items-start gap-2 text-xs text-amber-800">
+                <div class="flex items-start gap-2 text-xs text-amber-900">
                   <TriangleAlert class="mt-0.5 h-4 w-4 shrink-0" />
                   <div>
                     <p>
@@ -353,83 +490,112 @@ function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
                       Ложный регионализм не должен попадать в словарь без проверки.
                     </p>
                     <label class="mt-1 inline-flex items-center gap-2">
-                      <input v-model="confirmRegion" type="checkbox" class="h-4 w-4 rounded border-amber-300" />
+                      <input
+                        v-model="confirmRegion"
+                        type="checkbox"
+                        class="h-4 w-4 rounded border-amber-300"
+                      />
                       Подтверждаю региональную привязку помеченных элементов ({{ flaggedItems.length }})
                     </label>
                   </div>
                 </div>
               </div>
 
-              <div class="flex gap-1 border-b border-slate-200 px-3 pt-2 text-xs">
+              <div class="flex gap-4 border-b border-slate-200 px-3 text-xs">
                 <button
                   type="button"
-                  class="rounded-t-md px-3 py-1.5"
-                  :class="activeTab === 'pairs' ? 'border border-b-white border-slate-200 bg-white font-medium text-slate-900' : 'text-slate-500 hover:text-slate-800'"
+                  class="-mb-px border-b-2 px-1 py-2"
+                  :class="activeTab === 'pairs' ? 'border-slate-900 font-medium text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'"
                   @click="selectTab('pairs')"
                 >
-                  Пары A↔B ({{ pairRows.length }})
+                  Пары A↔B <span class="ml-1 tabular-nums text-slate-500">{{ pairRows.length }}</span>
                 </button>
                 <button
                   type="button"
-                  class="rounded-t-md px-3 py-1.5"
-                  :class="activeTab === 'ortho' ? 'border border-b-white border-slate-200 bg-white font-medium text-slate-900' : 'text-slate-500 hover:text-slate-800'"
+                  class="-mb-px border-b-2 px-1 py-2"
+                  :class="activeTab === 'ortho' ? 'border-slate-900 font-medium text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'"
                   @click="selectTab('ortho')"
                 >
-                  Орфография ß↔ss ({{ ortho.length }})
+                  Орфография ß↔ss <span class="ml-1 tabular-nums text-slate-500">{{ ortho.length }}</span>
                 </button>
                 <button
                   type="button"
-                  class="rounded-t-md px-3 py-1.5"
-                  :class="activeTab === 'regional' ? 'border border-b-white border-slate-200 bg-white font-medium text-slate-900' : 'text-slate-500 hover:text-slate-800'"
+                  class="-mb-px border-b-2 px-1 py-2"
+                  :class="activeTab === 'regional' ? 'border-slate-900 font-medium text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'"
                   @click="selectTab('regional')"
                 >
-                  Регионализмы ({{ regional.length }})
+                  Регионализмы <span class="ml-1 tabular-nums text-slate-500">{{ regional.length }}</span>
                 </button>
               </div>
 
               <div class="flex-1 overflow-y-auto p-3">
                 <div v-if="activeTab === 'pairs'" class="space-y-2">
                   <div
-                    v-for="(row, index) in pairsWithSegments"
-                    :key="index"
-                    class="rounded-lg border border-slate-200 p-3"
+                    v-for="row in pairsWithSegments"
+                    :key="row.key"
+                    class="cursor-pointer rounded-lg border p-3 transition-colors"
+                    :class="activeFocus?.key === row.key ? 'border-slate-900 bg-slate-50' : 'border-slate-200 hover:border-slate-300'"
+                    @click="focusFinding(row.key, row.lemma_a, row.lemma_b)"
                   >
-                    <div class="flex flex-wrap items-center gap-2">
-                      <span class="text-sm font-semibold text-slate-800">{{ row.lemma_a }}</span>
-                      <span class="text-slate-400">↔</span>
-                      <span class="text-sm font-semibold text-slate-800">{{ row.lemma_b }}</span>
-                      <span
-                        v-if="row.relation_type"
-                        class="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600"
-                      >{{ row.relation_type }}</span>
-                      <span
-                        v-if="row.confidence !== ''"
-                        class="rounded bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700"
-                      >conf {{ row.confidence }}</span>
+                    <div class="flex flex-wrap items-start justify-between gap-2">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="wrap-anywhere text-sm font-semibold text-slate-900">{{ row.lemma_a }}</span>
+                        <span class="text-slate-500">↔</span>
+                        <span class="wrap-anywhere text-sm font-semibold text-slate-900">{{ row.lemma_b }}</span>
+                      </div>
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span
+                          v-if="row.relation_type"
+                          class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600"
+                        >{{ row.relation_type }}</span>
+                        <span
+                          v-if="row.confidence !== ''"
+                          class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] tabular-nums text-slate-600"
+                        >conf {{ row.confidence }}</span>
+                        <button
+                          type="button"
+                          class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-white"
+                          @click.stop="focusFinding(row.key, row.lemma_a, row.lemma_b)"
+                        >
+                          Показать в тексте
+                        </button>
+                      </div>
                     </div>
                     <p v-if="row.concept || row.meaning" class="mt-1 text-xs text-slate-600">
-                      <span v-if="row.concept" class="font-medium text-slate-700">{{ row.concept }}</span>
+                      <span v-if="row.concept" class="font-medium text-slate-800">{{ row.concept }}</span>
                       <span v-if="row.concept && row.meaning"> — </span>
-                      <span v-if="row.meaning">{{ row.meaning }}</span>
+                      <span v-if="row.meaning" class="wrap-anywhere">{{ row.meaning }}</span>
                     </p>
-                    <p v-if="row.comment" class="mt-1 text-xs text-slate-500">{{ row.comment }}</p>
+                    <p v-if="row.comment" class="wrap-anywhere mt-1 text-xs text-slate-500">{{ row.comment }}</p>
                     <div class="mt-2 grid gap-2 md:grid-cols-2">
-                      <p v-if="row.context_a" class="rounded bg-slate-50 p-2 text-xs leading-relaxed text-slate-600">
-                        <span class="font-medium text-slate-500">A: </span>
-                        <span
-                          v-for="(seg, sIdx) in row.contextASegments"
-                          :key="sIdx"
-                          :class="seg.highlight ? 'rounded bg-amber-200 px-0.5 text-slate-900' : ''"
-                        >{{ seg.text }}</span>
-                      </p>
-                      <p v-if="row.context_b" class="rounded bg-slate-50 p-2 text-xs leading-relaxed text-slate-600">
-                        <span class="font-medium text-slate-500">B: </span>
-                        <span
-                          v-for="(seg, sIdx) in row.contextBSegments"
-                          :key="sIdx"
-                          :class="seg.highlight ? 'rounded bg-amber-200 px-0.5 text-slate-900' : ''"
-                        >{{ seg.text }}</span>
-                      </p>
+                      <div class="rounded-md border border-slate-200 bg-slate-50 p-2">
+                        <div class="mb-1 flex items-center gap-1.5 text-[11px] text-slate-600">
+                          <span class="font-semibold text-slate-700">A</span>
+                          <span v-if="countryA" class="rounded border border-slate-200 px-1.5 py-0.5">{{ countryA }}</span>
+                        </div>
+                        <p v-if="row.context_a" class="wrap-anywhere text-xs leading-relaxed text-slate-700">
+                          <span
+                            v-for="(seg, sIdx) in row.contextASegments"
+                            :key="sIdx"
+                            :class="seg.highlight ? 'rounded bg-amber-200 px-0.5 text-slate-900' : ''"
+                          >{{ seg.text }}</span>
+                        </p>
+                        <p v-else class="text-xs text-slate-500">Контекст не найден.</p>
+                      </div>
+                      <div class="rounded-md border border-slate-200 bg-slate-50 p-2">
+                        <div class="mb-1 flex items-center gap-1.5 text-[11px] text-slate-600">
+                          <span class="font-semibold text-slate-700">B</span>
+                          <span v-if="countryB" class="rounded border border-slate-200 px-1.5 py-0.5">{{ countryB }}</span>
+                        </div>
+                        <p v-if="row.context_b" class="wrap-anywhere text-xs leading-relaxed text-slate-700">
+                          <span
+                            v-for="(seg, sIdx) in row.contextBSegments"
+                            :key="sIdx"
+                            :class="seg.highlight ? 'rounded bg-amber-200 px-0.5 text-slate-900' : ''"
+                          >{{ seg.text }}</span>
+                        </p>
+                        <p v-else class="text-xs text-slate-500">Контекст не найден.</p>
+                      </div>
                     </div>
                   </div>
                   <p v-if="pairsWithSegments.length === 0" class="text-xs text-slate-500">
@@ -442,28 +608,39 @@ function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
                     Детерминированные пары ß ↔ ss (в LLM не отправляются); отличия подсвечены.
                   </p>
                   <div
-                    v-for="(row, index) in orthoWithDiff"
-                    :key="index"
-                    class="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 p-3 text-sm"
+                    v-for="row in orthoWithDiff"
+                    :key="row.key"
+                    class="cursor-pointer rounded-lg border p-3 transition-colors"
+                    :class="activeFocus?.key === row.key ? 'border-slate-900 bg-slate-50' : 'border-slate-200 hover:border-slate-300'"
+                    @click="focusFinding(row.key, row.word_a, row.word_b)"
                   >
-                    <span class="font-medium text-slate-800">
-                      <span
-                        v-for="(seg, sIdx) in row.diff.a"
-                        :key="sIdx"
-                        :class="seg.highlight ? 'rounded bg-rose-200 px-0.5' : ''"
-                      >{{ seg.text }}</span>
-                    </span>
-                    <span class="text-slate-400">↔</span>
-                    <span class="font-medium text-slate-800">
-                      <span
-                        v-for="(seg, sIdx) in row.diff.b"
-                        :key="sIdx"
-                        :class="seg.highlight ? 'rounded bg-emerald-200 px-0.5' : ''"
-                      >{{ seg.text }}</span>
-                    </span>
-                    <span class="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
-                      {{ row.confidence }}
-                    </span>
+                    <div class="flex flex-wrap items-center gap-2 text-sm">
+                      <span class="wrap-anywhere font-medium text-slate-900">
+                        <span
+                          v-for="(seg, sIdx) in row.diff.a"
+                          :key="sIdx"
+                          :class="seg.highlight ? 'rounded bg-rose-100 px-0.5 text-slate-900' : ''"
+                        >{{ seg.text }}</span>
+                      </span>
+                      <span class="text-slate-500">↔</span>
+                      <span class="wrap-anywhere font-medium text-slate-900">
+                        <span
+                          v-for="(seg, sIdx) in row.diff.b"
+                          :key="sIdx"
+                          :class="seg.highlight ? 'rounded bg-emerald-100 px-0.5 text-slate-900' : ''"
+                        >{{ seg.text }}</span>
+                      </span>
+                      <span class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600">
+                        {{ row.confidence }}
+                      </span>
+                      <button
+                        type="button"
+                        class="ml-auto rounded border border-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-white"
+                        @click.stop="focusFinding(row.key, row.word_a, row.word_b)"
+                      >
+                        Показать в тексте
+                      </button>
+                    </div>
                   </div>
                   <p v-if="orthoWithDiff.length === 0" class="text-xs text-slate-500">
                     Орфографических пар не найдено.
@@ -472,32 +649,41 @@ function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
 
                 <div v-else class="space-y-2">
                   <div
-                    v-for="(row, index) in filteredRegional"
-                    :key="index"
-                    class="rounded-lg border border-slate-200 p-3"
+                    v-for="row in regionalWithKeys"
+                    :key="row.key"
+                    class="cursor-pointer rounded-lg border p-3 transition-colors"
+                    :class="activeFocus?.key === row.key ? 'border-slate-900 bg-slate-50' : 'border-slate-200 hover:border-slate-300'"
+                    @click="focusFinding(row.key, row.side === 'A' ? row.lemma : null, row.side === 'B' ? row.lemma : null)"
                   >
                     <div class="flex flex-wrap items-center gap-2">
-                      <span class="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                      <span class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
                         {{ row.side }}
                       </span>
-                      <span class="text-sm font-semibold text-slate-800">{{ row.lemma }}</span>
+                      <span class="wrap-anywhere text-sm font-semibold text-slate-900">{{ row.lemma }}</span>
                       <span
                         v-if="row.country"
-                        class="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600"
+                        class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600"
                       >{{ row.country }}</span>
                       <span
                         v-if="row.confidence !== ''"
-                        class="rounded bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700"
+                        class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600"
                       >{{ row.confidence }}</span>
+                      <button
+                        type="button"
+                        class="ml-auto rounded border border-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-white"
+                        @click.stop="focusFinding(row.key, row.side === 'A' ? row.lemma : null, row.side === 'B' ? row.lemma : null)"
+                      >
+                        Показать в тексте
+                      </button>
                     </div>
-                    <p v-if="row.meaning" class="mt-1 text-xs text-slate-600">{{ row.meaning }}</p>
-                    <p v-if="row.comment" class="mt-1 text-xs text-slate-500">{{ row.comment }}</p>
-                    <p v-if="row.region_review" class="mt-1 inline-flex items-center gap-1 text-xs text-amber-700">
+                    <p v-if="row.meaning" class="wrap-anywhere mt-1 text-xs text-slate-600">{{ row.meaning }}</p>
+                    <p v-if="row.comment" class="wrap-anywhere mt-1 text-xs text-slate-500">{{ row.comment }}</p>
+                    <p v-if="row.region_review" class="mt-1 inline-flex items-center gap-1 text-xs text-amber-800">
                       <TriangleAlert class="h-3.5 w-3.5" />
-                      {{ row.region_review }}
+                      <span class="wrap-anywhere">{{ row.region_review }}</span>
                     </p>
                   </div>
-                  <p v-if="filteredRegional.length === 0" class="text-xs text-slate-500">
+                  <p v-if="regionalWithKeys.length === 0" class="text-xs text-slate-500">
                     Регионализмов не найдено.
                   </p>
                 </div>

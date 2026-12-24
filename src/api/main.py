@@ -569,7 +569,8 @@ def _register_spa_routes() -> None:
         index_file = os.path.join(FRONTEND_DIST_DIR, "index.html")
         if not os.path.isfile(index_file):
             raise HTTPException(404, "Not Found")
-        return FileResponse(index_file)
+        # index.html не кэшируем: после пересборки dist не должно быть stale-чанков.
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
 
 
 if os.path.isdir(FRONTEND_DIST_DIR):

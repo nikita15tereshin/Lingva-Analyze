@@ -18,6 +18,7 @@ export interface UploadMeta {
 
 interface DocumentsState {
   items: DocumentDto[]
+  loaded: boolean
   loading: boolean
   error: string | null
   kwicDocId: number | null
@@ -30,6 +31,7 @@ interface DocumentsState {
 export const useDocumentsStore = defineStore('documents', {
   state: (): DocumentsState => ({
     items: [],
+    loaded: false,
     loading: false,
     error: null,
     kwicDocId: null,
@@ -45,11 +47,16 @@ export const useDocumentsStore = defineStore('documents', {
       try {
         const { data } = await apiV1.get<DocumentDto[]>('/documents')
         this.items = data
+        this.loaded = true
       } catch (error) {
         this.error = apiErrorMessage(error)
       } finally {
         this.loading = false
       }
+    },
+    async ensureLoaded(force = false) {
+      if (this.loaded && !force) return
+      await this.fetchAll()
     },
     async updateDocument(id: number, patch: DocumentMetadataPatch) {
       const { data } = await apiV1.patch<DocumentDto>(`/documents/${id}`, patch)

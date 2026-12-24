@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import type { DocumentDto } from '@/api/types'
+import PageHeader from '@/components/PageHeader.vue'
 import { useDocumentsStore } from '@/stores/documents'
 import { useUiStore } from '@/stores/ui'
 import { apiErrorMessage, apiErrorStatus } from '@/lib/errors'
@@ -25,7 +26,7 @@ const ui = useUiStore()
 const countries = ['DE', 'AT', 'CH']
 
 onMounted(() => {
-  void docsStore.fetchAll()
+  void docsStore.ensureLoaded()
 })
 
 const filteredDocs = computed(() => {
@@ -105,10 +106,12 @@ const { isOverDropZone } = useDropZone(dropzoneRef, {
 // --- редактирование метаданных
 const editDoc = ref<DocumentDto | null>(null)
 const editForm = reactive({ country: '', external_code: '', doc_type: '' })
+const editError = ref('')
 const savingEdit = ref(false)
 
 function openEdit(doc: DocumentDto) {
   editDoc.value = doc
+  editError.value = ''
   editForm.country = doc.country ?? ''
   editForm.external_code = doc.external_code ?? ''
   editForm.doc_type = doc.doc_type ?? ''
@@ -127,9 +130,9 @@ async function saveEdit() {
     editDoc.value = null
   } catch (error) {
     if (apiErrorStatus(error) === 409) {
-      toast.error('Код external_code уже занят другим документом')
+      editError.value = 'Код external_code уже занят другим документом.'
     } else {
-      toast.error(`Ошибка сохранения: ${apiErrorMessage(error)}`)
+      editError.value = apiErrorMessage(error)
     }
   } finally {
     savingEdit.value = false
@@ -157,9 +160,9 @@ async function confirmDelete() {
 
 function docStatus(doc: DocumentDto) {
   if (doc.sentences_count > 0) {
-    return { label: 'проиндексирован', cls: 'bg-emerald-50 text-emerald-700' }
+    return { label: 'индексирован', dot: 'bg-accent' }
   }
-  return { label: 'без индекса', cls: 'bg-slate-100 text-slate-500' }
+  return { label: 'без индекса', dot: 'bg-slate-300' }
 }
 
 // --- KWIC панель
@@ -193,28 +196,26 @@ async function runKwic() {
 
 <template>
   <div class="space-y-5">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="text-lg font-semibold">Документы</h1>
-        <p class="text-sm text-slate-500">Реестр корпуса: метаданные, индексация, KWIC.</p>
-      </div>
-      <button
-        type="button"
-        class="inline-flex h-9 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"
-        :disabled="docsStore.loading"
-        @click="docsStore.fetchAll()"
-      >
-        <RefreshCw class="h-4 w-4" :class="{ 'animate-spin': docsStore.loading }" />
-        Обновить
-      </button>
-    </div>
+    <PageHeader title="Документы" subtitle="Реестр корпуса: метаданные, индексация, KWIC.">
+      <template #actions>
+        <button
+          type="button"
+          class="inline-flex h-8 items-center gap-2 rounded-md border border-hairline bg-white px-3 text-xs text-slate-600 hover:bg-slate-50"
+          :disabled="docsStore.loading"
+          @click="docsStore.fetchAll()"
+        >
+          <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': docsStore.loading }" />
+          Обновить
+        </button>
+      </template>
+    </PageHeader>
 
     <section v-if="ui.uploadOpen" class="rounded-xl border border-slate-200 bg-white p-4">
       <div class="mb-3 flex items-center justify-between">
         <h2 class="text-sm font-semibold text-slate-700">Загрузка документов</h2>
         <button
           type="button"
-          class="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          class="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-600"
           aria-label="Скрыть загрузку"
           @click="ui.closeUpload()"
         >
@@ -256,7 +257,7 @@ async function runKwic() {
         class="flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-8 text-center transition-colors"
         :class="isOverDropZone ? 'border-slate-800 bg-slate-100' : 'border-slate-200 bg-slate-50'"
       >
-        <FileUp class="h-8 w-8 text-slate-400" />
+        <FileUp class="h-8 w-8 text-slate-500" />
         <p class="text-sm text-slate-600">Перетащите PDF, DOCX или TXT сюда</p>
         <button
           type="button"
@@ -280,48 +281,42 @@ async function runKwic() {
       </div>
     </section>
 
-    <section class="overflow-hidden rounded-xl border border-slate-200 bg-white">
+    <section class="overflow-hidden rounded-xl border border-hairline bg-white">
       <table class="min-w-full divide-y divide-slate-200 text-sm">
         <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
           <tr>
-            <th class="px-4 py-2 font-medium">Документ</th>
-            <th class="px-4 py-2 font-medium">Страна</th>
-            <th class="px-4 py-2 font-medium">Код</th>
-            <th class="px-4 py-2 font-medium">Тип</th>
-            <th class="px-4 py-2 font-medium">Предложения</th>
-            <th class="px-4 py-2 font-medium">Статус</th>
-            <th class="px-4 py-2 text-right font-medium">Действия</th>
+            <th class="px-3 py-1.5 font-medium">Документ</th>
+            <th class="px-3 py-1.5 font-medium">Страна</th>
+            <th class="px-3 py-1.5 font-medium">Код</th>
+            <th class="px-3 py-1.5 font-medium">Тип</th>
+            <th class="px-3 py-1.5 font-medium">Предложения</th>
+            <th class="px-3 py-1.5 font-medium">Статус</th>
+            <th class="px-3 py-1.5 text-right font-medium">Действия</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
           <tr v-for="doc in filteredDocs" :key="doc.id" class="hover:bg-slate-50">
-            <td class="px-4 py-2">
+            <td class="px-3 py-1.5">
               <div class="font-medium text-slate-800">{{ doc.display_name }}</div>
-              <div v-if="doc.title && doc.title !== doc.filename" class="text-xs text-slate-400">
+              <div v-if="doc.title && doc.title !== doc.filename" class="text-xs text-slate-500">
                 {{ doc.filename }}
               </div>
             </td>
-            <td class="px-4 py-2">
-              <span
-                v-if="doc.country"
-                class="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600"
-              >{{ doc.country }}</span>
-              <span v-else class="text-xs text-slate-400">—</span>
+            <td class="px-3 py-1.5 text-slate-600">{{ doc.country || '—' }}</td>
+            <td class="px-3 py-1.5 text-slate-600">{{ doc.external_code || '—' }}</td>
+            <td class="px-3 py-1.5 text-slate-600">{{ doc.doc_type || '—' }}</td>
+            <td class="px-3 py-1.5 tabular-nums text-slate-600">{{ doc.sentences_count }}</td>
+            <td class="px-3 py-1.5">
+              <span class="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                <span class="h-1.5 w-1.5 rounded-full" :class="docStatus(doc).dot"></span>
+                {{ docStatus(doc).label }}
+              </span>
             </td>
-            <td class="px-4 py-2 text-slate-600">{{ doc.external_code || '—' }}</td>
-            <td class="px-4 py-2 text-slate-600">{{ doc.doc_type || '—' }}</td>
-            <td class="px-4 py-2 tabular-nums text-slate-600">{{ doc.sentences_count }}</td>
-            <td class="px-4 py-2">
-              <span
-                class="inline-flex rounded-full px-2 py-0.5 text-xs font-medium"
-                :class="docStatus(doc).cls"
-              >{{ docStatus(doc).label }}</span>
-            </td>
-            <td class="px-4 py-2">
-              <div class="flex justify-end gap-1">
+            <td class="px-3 py-1.5">
+              <div class="flex justify-end gap-0.5">
                 <button
                   type="button"
-                  class="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                  class="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
                   title="KWIC-контексты"
                   @click="openKwic(doc)"
                 >
@@ -329,7 +324,7 @@ async function runKwic() {
                 </button>
                 <button
                   type="button"
-                  class="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                  class="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
                   title="Метаданные"
                   @click="openEdit(doc)"
                 >
@@ -337,7 +332,7 @@ async function runKwic() {
                 </button>
                 <button
                   type="button"
-                  class="rounded p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                  class="rounded p-1 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
                   title="Удалить"
                   @click="deleteDoc = doc"
                 >
@@ -350,26 +345,26 @@ async function runKwic() {
       </table>
       <div
         v-if="!docsStore.loading && filteredDocs.length === 0"
-        class="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-slate-500"
+        class="flex flex-col items-center gap-2 px-3 py-8 text-center text-sm text-slate-500"
       >
-        <FileText class="h-8 w-8 text-slate-300" />
+        <FileText class="h-7 w-7 text-slate-500" />
         <p>
           {{ docsStore.items.length === 0 ? 'Документов пока нет — загрузите первый файл.' : 'Ничего не найдено по фильтру.' }}
         </p>
       </div>
-      <div v-if="docsStore.error" class="border-t border-slate-100 px-4 py-3 text-sm text-rose-600">
+      <div v-if="docsStore.error" class="border-t border-hairline px-3 py-2 text-xs text-rose-700">
         {{ docsStore.error }}
       </div>
     </section>
   </div>
 
   <div v-if="editDoc" class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/40 p-4">
-    <div class="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+    <div class="w-full max-w-md rounded-xl border border-slate-300 bg-white p-5">
       <div class="mb-4 flex items-center justify-between">
         <h2 class="text-sm font-semibold text-slate-800">Метаданные — {{ editDoc.display_name }}</h2>
         <button
           type="button"
-          class="rounded p-1 text-slate-400 hover:bg-slate-100"
+          class="rounded p-1 text-slate-500 hover:bg-slate-100"
           aria-label="Закрыть"
           @click="editDoc = null"
         >
@@ -404,6 +399,12 @@ async function runKwic() {
           />
         </label>
       </div>
+      <p
+        v-if="editError"
+        class="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+      >
+        {{ editError }}
+      </p>
       <div class="mt-5 flex justify-end gap-2">
         <button
           type="button"
@@ -427,7 +428,7 @@ async function runKwic() {
   </div>
 
   <div v-if="deleteDoc" class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/40 p-4">
-    <div class="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl">
+    <div class="w-full max-w-sm rounded-xl border border-slate-300 bg-white p-5">
       <h2 class="text-sm font-semibold text-slate-800">Удалить документ?</h2>
       <p class="mt-2 text-sm text-slate-500">
         Будут удалены «{{ deleteDoc.display_name }}», его предложения, лексический индекс и
@@ -456,15 +457,15 @@ async function runKwic() {
   </div>
 
   <div v-if="kwicDoc" class="fixed inset-0 z-30 flex justify-end bg-slate-900/30">
-    <div class="flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
-      <div class="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-        <div>
-          <h2 class="text-sm font-semibold text-slate-800">KWIC — {{ kwicDoc.display_name }}</h2>
-          <p class="text-xs text-slate-400">Контексты вхождений леммы</p>
+    <div class="flex h-full w-full max-w-md flex-col border-l border-hairline bg-white">
+      <div class="flex items-center justify-between border-b border-hairline px-4 py-3">
+        <div class="min-w-0">
+          <h2 class="truncate text-sm font-semibold text-slate-800">KWIC — {{ kwicDoc.display_name }}</h2>
+          <p class="text-xs text-slate-500">Контексты вхождений леммы</p>
         </div>
         <button
           type="button"
-          class="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          class="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-600"
           aria-label="Закрыть KWIC"
           @click="docsStore.closeKwic()"
         >
@@ -491,8 +492,14 @@ async function runKwic() {
         </button>
       </div>
       <div class="flex-1 space-y-2 overflow-y-auto px-4 py-3">
-        <p v-if="docsStore.kwicError" class="rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-600">
+        <p v-if="docsStore.kwicError" class="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
           {{ docsStore.kwicError }}
+        </p>
+        <p
+          v-if="!docsStore.kwicLoading && docsStore.kwicLemma && !docsStore.kwicError"
+          class="text-xs text-slate-500"
+        >
+          Найдено вхождений: <span class="tabular-nums">{{ kwicRows.length }}</span>
         </p>
         <p
           v-if="!docsStore.kwicLoading && docsStore.kwicLemma && kwicRows.length === 0 && !docsStore.kwicError"
@@ -500,15 +507,15 @@ async function runKwic() {
         >
           Вхождений леммы «{{ docsStore.kwicLemma }}» не найдено.
         </p>
-        <div v-for="(row, index) in kwicRows" :key="index" class="rounded-lg border border-slate-200 p-3">
-          <p class="text-sm leading-relaxed text-slate-700">
+        <div v-for="(row, index) in kwicRows" :key="index" class="rounded-md border border-slate-200 p-3">
+          <p class="wrap-anywhere text-sm leading-relaxed text-slate-700">
             <span
               v-for="(segment, segIndex) in row.segments"
               :key="segIndex"
               :class="segment.highlight ? 'rounded bg-amber-200 px-0.5 text-slate-900' : ''"
             >{{ segment.text }}</span>
           </p>
-          <p class="mt-1 text-xs text-slate-400">
+          <p class="mt-1 text-xs tabular-nums text-slate-500">
             позиция {{ row.position }}<span v-if="row.word_form"> · {{ row.word_form }}</span>
           </p>
         </div>
