@@ -90,8 +90,8 @@ def _parse_args() -> argparse.Namespace:
         help="Разрешить вызов verify_compare_candidates (по умолчанию LLM изолирован и выключен).",
     )
     parser.add_argument(
-        "--limit", type=int, default=5,
-        help="limit для verify_compare_candidates (по умолчанию 5).",
+        "--limit", type=int, default=25,
+        help="limit для verify_compare_candidates (по умолчанию 25).",
     )
     parser.add_argument(
         "--json-out", default=None,

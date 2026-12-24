@@ -18,7 +18,6 @@ from src.db.models import (
     Hit,
     LexicalPair,
     QueryParameter,
-    RegionalWord,
     Sentence,
     Token,
     LexicalIndex,
@@ -211,21 +210,28 @@ def run_lexical_pair(db: Session, param: QueryParameter, doc_ids: list[int]) -> 
 
 
 def run_dictionary(db: Session, param: QueryParameter, doc_ids: list[int]) -> int:
-    """Австрицизмы/гельветизмы (P5/P6): вхождения слов из regional_dictionary."""
-    regional = db.query(RegionalWord).all()
-    if not regional:
+    """Австрицизмы/гельветизмы (P5/P6): вхождения слов подтверждённого словаря.
+
+    Словарь единый: RegionalWord + approved DictionaryEntry + LexicalPair
+    (см. src/dictionaries/glossary.py), сверка case-insensitive.
+    """
+    from src.dictionaries.glossary import load_approved_dictionary
+
+    lookup = load_approved_dictionary(db)
+    if not lookup:
         return 0
-    region_map = {w.lemma: w.region for w in regional}
+    region_map = {term: info["region"] for term, info in lookup.items()}
 
     created = 0
     for sentence_id, document_id, lemma, word_form in _occurrence_rows(
         db, list(region_map.keys()), None, doc_ids
     ):
+        region = region_map.get((lemma or "").strip().lower(), "?")
         db.add(Hit(
             parameter_id=param.id,
             document_id=document_id,
             sentence_id=sentence_id,
-            matched_marker=f"{region_map.get(lemma, '?')}:{lemma}",
+            matched_marker=f"{region}:{lemma}",
             word_form=word_form,
         ))
         created += 1

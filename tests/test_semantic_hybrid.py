@@ -39,7 +39,7 @@ def corpus(db):
         # школа: маркеры schule/abitur -> правило DE
         [("Das", "der", "DET"), ("Gymnasium", "Gymnasium", "NOUN"),
          ("ist", "sein", "VERB"), ("eine", "ein", "DET"), ("Schule", "Schule", "NOUN")],
-        # зал: маркер Geräte -> правило AT (в DE-доке тоже может быть, но маркер один)
+        # зал: маркер Geräte -> правило CH (в DE-доке тоже может быть, но маркер один)
         [("Im", "in", "ADP"), ("Gymnasium", "Gymnasium", "NOUN"),
          ("stehen", "stehen", "VERB"), ("neue", "neu", "ADJ"), ("Geräte", "Gerät", "NOUN")],
         # спорный: ни одного маркера
@@ -55,10 +55,11 @@ def corpus(db):
 
 
 def _seed_shifts(db):
+    # Gymnasium: школа — DE/AT, спортивный зал — CH (Швейцария).
     db.add(SemanticShift(word="Gymnasium", country="DE",
                          meaning="тип средней школы",
                          collocations=json.dumps(["schule", "abitur"])))
-    db.add(SemanticShift(word="Gymnasium", country="AT",
+    db.add(SemanticShift(word="Gymnasium", country="CH",
                          meaning="спортивный зал",
                          collocations=json.dumps(["sport", "geräte"])))
     db.commit()

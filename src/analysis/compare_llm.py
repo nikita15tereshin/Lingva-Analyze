@@ -100,10 +100,10 @@ def build_candidate_payload(res: dict, max_per_side: int = 10) -> list[dict]:
     return payload
 
 
-def verify_compare_candidates(candidates: list[dict], limit: int = 5) -> list[dict]:
+def verify_compare_candidates(candidates: list[dict], limit: int = 25) -> list[dict]:
+    if not candidates:
+        return []  # пустой набор кандидатов — LLM не вызываем
     selected = candidates[:limit]
-    if not selected:
-        return []
     schema_lines = [
         "Ты эксперт по региональным вариантам немецкого языка (DE, AT, CH).",
         "Проанализируй кандидатов и верни ТОЛЬКО валидный JSON-объект с ключом items.",

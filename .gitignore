@@ -5,7 +5,6 @@ __pycache__/
 repomix-output.xml
 alembic.ini.save
 data/test*
-data/dictionaries/
 data/llm_settings.json
 
 *.db

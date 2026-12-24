@@ -6,14 +6,8 @@ from sqlalchemy.orm import Session
 from src.analysis.compare import find_unique_lemmas
 from src.analysis.regional_synonyms import ALLOWED_POS, rank_semantic_candidates
 from src.db.crud import get_document_index_from_db
-from src.db.models import (
-    DictionaryEntry,
-    Document,
-    LexicalIndex,
-    RegionalWord,
-    Sentence,
-    Token,
-)
+from src.db.models import Document, LexicalIndex, Sentence, Token
+from src.dictionaries.glossary import load_approved_dictionary
 
 _EMBEDDER_CACHE = None
 _EMBEDDER_LOADED = False
@@ -24,6 +18,11 @@ _LEMMA_BATCH_SIZE = 500
 _POS_FALLBACK = "_"
 # Семантический пул: полнозначные части речи + fallback без разметки.
 _SEMANTIC_POOL_POS = ALLOWED_POS | {_POS_FALLBACK}
+# Разделители вариантов словарного значения (meaning/definition).
+_DICT_MEANING_SPLIT_RE = re.compile(r"[,;/]")
+# Чистка краевой пунктуации у варианта значения.
+_DICT_MEANING_EDGE_RE = re.compile(r"^[^0-9A-Za-zÄÖÜäöüß-]+|[^0-9A-Za-zÄÖÜäöüß-]+$")
+_ZWSP = "\u200b"
 
 
 def _get_optional_embedder():
@@ -160,6 +159,103 @@ def _build_lemma_records_from_db(
     return records
 
 
+def _split_dictionary_meaning(meaning: str | None) -> list[str]:
+    """Словарное значение -> очищенные варианты (lowercase) для сверки с леммами."""
+    variants: list[str] = []
+    for part in _DICT_MEANING_SPLIT_RE.split(meaning or ""):
+        cleaned = _DICT_MEANING_EDGE_RE.sub("", part.replace(_ZWSP, "")).strip(" -")
+        if cleaned:
+            variants.append(cleaned.lower())
+    return variants
+
+
+def _dictionary_pair_key(word_a: str | None, word_b: str | None) -> frozenset[str]:
+    """Неупорядоченный lowercase-ключ пары слов."""
+    return frozenset(
+        word.strip().lower() for word in (word_a, word_b) if word and word.strip()
+    )
+
+
+def _deterministic_dictionary_pairs(
+    uniq_a: list[str],
+    uniq_b: list[str],
+    dict_lookup: dict[str, dict],
+    records_a: dict[str, dict] | None = None,
+    records_b: dict[str, dict] | None = None,
+) -> list[dict]:
+    """Детерминированные пары «словарное слово ↔ его значение» из unique diff.
+
+    Уникальная лемма одного документа ищется в dict_lookup (approved словарь),
+    её meaning разбивается по , ; / и очищается. Если вариант совпадает по
+    lowercase с уникальной леммой другого документа, пара попадает в llm_pool
+    без векторного скоринга (source="dictionary", cos=1.0).
+    """
+    word_a_by_lower = {lemma.lower(): lemma for lemma in uniq_a or [] if lemma}
+    word_b_by_lower = {lemma.lower(): lemma for lemma in uniq_b or [] if lemma}
+    pairs: dict[frozenset[str], dict] = {}
+
+    def _add(word_a: str, word_b: str) -> None:
+        if not word_a or not word_b or word_a.lower() == word_b.lower():
+            return
+        key = _dictionary_pair_key(word_a, word_b)
+        if len(key) != 2 or key in pairs:
+            return
+        pairs[key] = {
+            "kind": "vector_pair",
+            "word_a": word_a,
+            "word_b": word_b,
+            "cos": 1.0,
+            "margin": 1.0,
+            "mutual": True,
+            "confidence": "HIGH",
+            "source": "dictionary",
+            "context_a": (records_a or {}).get(word_a, {}).get("context", ""),
+            "context_b": (records_b or {}).get(word_b, {}).get("context", ""),
+        }
+
+    for lemma_a in uniq_a or []:
+        info = dict_lookup.get((lemma_a or "").lower())
+        if not info:
+            continue
+        for variant in _split_dictionary_meaning(info.get("meaning")):
+            word_b = word_b_by_lower.get(variant)
+            if word_b:
+                _add(lemma_a, word_b)
+
+    for lemma_b in uniq_b or []:
+        info = dict_lookup.get((lemma_b or "").lower())
+        if not info:
+            continue
+        for variant in _split_dictionary_meaning(info.get("meaning")):
+            word_a = word_a_by_lower.get(variant)
+            if word_a:
+                _add(word_a, lemma_b)
+
+    return [pairs[key] for key in sorted(pairs, key=lambda key: tuple(sorted(key)))]
+
+
+def _drop_dictionary_pair_duplicates(
+    items: list[dict],
+    covered_pairs: set[frozenset[str]],
+) -> list[dict]:
+    """Убирает из векторного пула пары, уже покрытые детерминированным словарём."""
+    if not covered_pairs:
+        return list(items or [])
+    kept: list[dict] = []
+    for item in items or []:
+        kind = (item.get("kind") or "").strip()
+        if kind == "rare_probe":
+            key = _dictionary_pair_key(item.get("word"), item.get("nearest_in_a"))
+        elif kind == "vector_pair":
+            key = _dictionary_pair_key(item.get("word_a"), item.get("word_b"))
+        else:
+            key = frozenset()
+        if len(key) == 2 and key in covered_pairs:
+            continue
+        kept.append(item)
+    return kept
+
+
 def _build_semantic_candidates(
     db: Session,
     doc_a_id: int,
@@ -167,6 +263,7 @@ def _build_semantic_candidates(
     index_a: dict,
     index_b: dict,
     diff: dict,
+    dict_lookup: dict[str, dict] | None = None,
 ) -> dict:
     empty = {
         "total_unique": len(diff["unique_A"]) + len(diff["unique_B"]),
@@ -176,33 +273,39 @@ def _build_semantic_candidates(
         "deferred_pool": [],
         "embedder_available": False,
     }
+    lookup = dict_lookup or {}
     embedder = _get_optional_embedder()
     if embedder is None:
-        return empty
+        deterministic = _deterministic_dictionary_pairs(
+            diff["unique_A"], diff["unique_B"], lookup,
+        )
+        return {**empty, "llm_pool": deterministic}
 
     records_a = _build_lemma_records_from_db(db, doc_a_id, diff["unique_A"], index_a)
     records_b = _build_lemma_records_from_db(db, doc_b_id, diff["unique_B"], index_b)
+    deterministic = _deterministic_dictionary_pairs(
+        diff["unique_A"], diff["unique_B"], lookup, records_a, records_b,
+    )
     ranked = rank_semantic_candidates(embedder, records_a, records_b, min_llm_items=30, llm_ratio=0.15)
+    if deterministic:
+        covered_pairs = {
+            _dictionary_pair_key(item.get("word_a"), item.get("word_b"))
+            for item in deterministic
+        }
+        ranked = {
+            **ranked,
+            "llm_pool": deterministic
+            + _drop_dictionary_pair_duplicates(ranked.get("llm_pool") or [], covered_pairs),
+            "deferred_pool": _drop_dictionary_pair_duplicates(
+                ranked.get("deferred_pool") or [], covered_pairs,
+            ),
+        }
     return {**ranked, "embedder_available": True}
 
 
 def _load_approved_dictionary(db: Session) -> dict[str, dict]:
-    lookup: dict[str, dict] = {}
-    for row in db.query(RegionalWord).all():
-        key = row.lemma.strip().lower()
-        if key:
-            lookup[key] = {
-                "region": row.region,
-                "meaning": row.standard_de or "",
-            }
-    for row in db.query(DictionaryEntry).filter(DictionaryEntry.status == "approved").all():
-        key = row.term.strip().lower()
-        if key and key not in lookup:
-            lookup[key] = {
-                "region": row.region,
-                "meaning": row.definition or "",
-            }
-    return lookup
+    """Подтверждённый словарь (RegionalWord + approved DictionaryEntry + LexicalPair)."""
+    return load_approved_dictionary(db)
 
 
 def _enrich_unique_lemmas(
@@ -301,7 +404,9 @@ def compare_documents(db: Session, doc_a_id: int, doc_b_id: int) -> dict:
         "unique_b_total": len(diff["unique_B"]),
         "unique_a_regional": _enrich_unique_lemmas(db, doc_a_id, diff["unique_A"], dict_lookup),
         "unique_b_regional": _enrich_unique_lemmas(db, doc_b_id, diff["unique_B"], dict_lookup),
-        "semantic_candidates": _build_semantic_candidates(db, doc_a_id, doc_b_id, index_a, index_b, diff),
+        "semantic_candidates": _build_semantic_candidates(
+            db, doc_a_id, doc_b_id, index_a, index_b, diff, dict_lookup,
+        ),
         "unique_a_sample": _sample_with_ctx(db, diff["unique_A"], doc_a_id, index_a),
         "unique_b_sample": _sample_with_ctx(db, diff["unique_B"], doc_b_id, index_b),
     }

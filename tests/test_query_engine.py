@@ -195,7 +195,8 @@ def test_dictionary_run(db, indexed_corpus):
     db.commit()
     p5 = db.query(QueryParameter).filter(QueryParameter.code == "P5-P6").first()
     res = qe.run_parameter(db, p5)
-    assert res["hits"] == 2  # Jänner есть в обоих документах
+    # Jänner есть в обоих документах (2) + Bundesheer из LexicalPair (AT) в AT-документе
+    assert res["hits"] == 3
 
 
 def test_rerun_replaces_hits(db, indexed_corpus):

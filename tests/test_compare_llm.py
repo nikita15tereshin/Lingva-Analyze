@@ -137,7 +137,7 @@ def test_save_verified_compare_items_and_dedup(db):
             "lemma_b": "",
             "kind": "semantic_shift",
             "concept": "спортзал",
-            "country": "AT",
+            "country": "CH",
             "meaning": "спортивный зал",
             "confidence": 0.9,
             "comment": "Семантический сдвиг",

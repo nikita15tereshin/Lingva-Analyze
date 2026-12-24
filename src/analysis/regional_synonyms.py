@@ -1,17 +1,43 @@
 from __future__ import annotations
 
-import json
 import math
 import re
 from collections import Counter
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 
 from src.analysis.compare import find_unique_lemmas
-from src.analysis.llm import complete_once
 
 ALLOWED_POS = {"NOUN", "PROPN", "VERB", "ADJ"}
+
+# Группы POS-совместимости: NOUN/PROPN образуют одну группу NOM,
+# VERB и ADJ — отдельные группы.
+POS_COMPAT_GROUPS = {"NOUN": "NOM", "PROPN": "NOM", "VERB": "VERB", "ADJ": "ADJ"}
+# Заглушки POS (нет разметки / термин) совместимы с любой группой.
+POS_WILDCARD = {"_", "TERM", ""}
+
+
+def _pos_group(pos: Any) -> str | None:
+    """Группа POS-совместимости; None — заглушка, совместимая с любой группой."""
+    if pos is None:
+        return None
+    tag = str(pos).strip()
+    if not tag or tag in POS_WILDCARD:
+        return None
+    tag = tag.upper()
+    if not tag or tag in POS_WILDCARD:
+        return None
+    return POS_COMPAT_GROUPS.get(tag, tag)
+
+
+def pos_compatible(pos_a: Any, pos_b: Any) -> bool:
+    """Совместимы ли POS пары кандидатов (заглушки совместимы со всеми)."""
+    group_a = _pos_group(pos_a)
+    group_b = _pos_group(pos_b)
+    if group_a is None or group_b is None:
+        return True
+    return group_a == group_b
 
 
 def normalize_ortho(word: str) -> str:
@@ -80,6 +106,36 @@ def _format_context_prompt(lemma: str, meta: dict[str, Any]) -> str:
     return f"{lemma} ({pos}): {ctx}"
 
 
+def pool_item_words(item: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Слова пары элемента пула: vector_pair (word_a/word_b) или rare_probe."""
+    kind = (item.get("kind") or "").strip()
+    if kind == "vector_pair":
+        return item.get("word_a"), item.get("word_b")
+    if kind == "rare_probe":
+        return item.get("word"), item.get("nearest_in_a")
+    return None, None
+
+
+def item_pair_key(item: dict[str, Any]) -> frozenset[str] | None:
+    """Точный ключ пары элемента пула: frozenset({a.lower(), b.lower()}).
+
+    None — если у элемента не две заполненные стороны (дублировать нечего).
+    """
+    word_a, word_b = pool_item_words(item)
+    pair = frozenset(w.lower() for w in (word_a, word_b) if w)
+    return pair if len(pair) == 2 else None
+
+
+def _pool_pair_keys(items: list[dict[str, Any]]) -> set[frozenset[str]]:
+    """Пары (lowercase) элементов llm_pool — только точное совпадение пары."""
+    pairs: set[frozenset[str]] = set()
+    for item in items:
+        key = item_pair_key(item)
+        if key is not None:
+            pairs.add(key)
+    return pairs
+
+
 def rank_semantic_candidates(
     embedder: Any,
     records_a: dict[str, dict[str, Any]],
@@ -88,6 +144,9 @@ def rank_semantic_candidates(
     llm_ratio: float = 0.05,
     min_llm_items: int = 3,
     rare_share: float = 0.25,
+    # 0.0 = чистый контекстный скоринг (bge-m3 по контексту работает лучше;
+    # вес 0.70 на отдельную лемму даёт регрессию на DE/AT бенчмарке).
+    word_weight: float = 0.0,
 ) -> dict[str, Any]:
     diff = find_unique_lemmas(records_a, records_b)
     uniq_a = diff["unique_A"]
@@ -112,20 +171,58 @@ def rank_semantic_candidates(
     prompts_a = [_format_context_prompt(w, records_a[w]) for w in cand_a]
     prompts_b = [_format_context_prompt(w, records_b[w]) for w in cand_b]
 
-    emb_a = embedder.encode(prompts_a, normalize_embeddings=True, show_progress_bar=False)
-    emb_b = embedder.encode(prompts_b, normalize_embeddings=True, show_progress_bar=False)
+    # Слово и контекст кодируются раздельно: чистая лексическая близость
+    # (лемма vs лемма) не размывается предложением, а контекст входит
+    # отдельным слагаемым с весом (1 - word_weight).
+    emb_word_a = np.asarray(
+        embedder.encode(cand_a, normalize_embeddings=True, show_progress_bar=False)
+    )
+    emb_word_b = np.asarray(
+        embedder.encode(cand_b, normalize_embeddings=True, show_progress_bar=False)
+    )
+    emb_ctx_a = np.asarray(
+        embedder.encode(prompts_a, normalize_embeddings=True, show_progress_bar=False)
+    )
+    emb_ctx_b = np.asarray(
+        embedder.encode(prompts_b, normalize_embeddings=True, show_progress_bar=False)
+    )
 
-    sim = np.asarray(emb_a) @ np.asarray(emb_b).T
-    best_a_for_b = np.argmax(sim, axis=0)
+    weight = min(max(float(word_weight), 0.0), 1.0)
+    sim = weight * (emb_word_a @ emb_word_b.T) + (1.0 - weight) * (emb_ctx_a @ emb_ctx_b.T)
+
+    # Матрица POS-совместимости: несовместимые пары (например, NOUN ~ VERB)
+    # маскируются, чтобы не перехватывать чужих партнёров.
+    compat = np.array(
+        [
+            [
+                pos_compatible(records_a[wa].get("pos"), records_b[wb].get("pos"))
+                for wb in cand_b
+            ]
+            for wa in cand_a
+        ],
+        dtype=bool,
+    )
+    masked_sim = np.where(compat, sim, -1.0)
+    best_a_for_b = np.argmax(masked_sim, axis=0)
 
     vector_pairs: list[dict[str, Any]] = []
     matched_b: set[int] = set()
 
     for i, wa in enumerate(cand_a):
-        order = np.argsort(sim[i])[::-1]
+        if not bool(compat[i].any()):
+            continue  # нет ни одного POS-совместимого кандидата на другой стороне
+        order = np.argsort(masked_sim[i])[::-1]
         j1 = int(order[0])
-        s1 = float(sim[i, j1])
-        s2 = float(sim[i, int(order[1])]) if len(order) > 1 else 0.0
+        if not bool(compat[i, j1]):
+            continue
+        s1 = float(masked_sim[i, j1])
+        if s1 < 0.0:
+            continue  # лучший POS-совместимый скор отрицателен — пара не создаётся
+        s2 = 0.0
+        for j in order[1:]:
+            if bool(compat[i, int(j)]):
+                s2 = float(masked_sim[i, int(j)])
+                break
         margin = round(s1 - s2, 4)
         mutual = bool(int(best_a_for_b[j1]) == i)
 
@@ -153,12 +250,17 @@ def rank_semantic_candidates(
     for j, wb in enumerate(cand_b):
         freq_b = int(records_b[wb].get("freq", 1))
         if j not in matched_b or freq_b == 1:
-            top_i = int(np.argmax(sim[:, j]))
+            column = masked_sim[:, j]
+            top_i = int(np.argmax(column))
+            if not bool(compat[top_i, j]):
+                continue  # нет POS-совместимого кандидата на стороне A
+            if float(column[top_i]) < 0.0:
+                continue  # лучший POS-совместимый скор отрицателен
             rare_probes.append({
                 "kind": "rare_probe",
                 "word": wb,
                 "nearest_in_a": cand_a[top_i],
-                "cos": round(float(sim[top_i, j]), 4),
+                "cos": round(float(column[top_i]), 4),
                 "freq": freq_b,
                 "confidence": "RARE_PROBE",
                 "context": records_b[wb].get("context", ""),
@@ -191,50 +293,21 @@ def rank_semantic_candidates(
     selected_rare = filtered_rare[:rare_quota]
     remaining_rare = filtered_rare[rare_quota:]
 
+    llm_pool = selected_vector + selected_rare
+    # Одна и та же ПАРА не должна попадать одновременно в llm_pool и
+    # deferred_pool. Исключаем только точное совпадение пары слов (lowercase),
+    # отдельные слова не исключаем — иначе теряются запасные пары.
+    covered_pairs = _pool_pair_keys(llm_pool)
     deferred_pool = [
         {**item, "confidence": "DEFERRED"}
         for item in (vector_pairs[vector_quota:] + remaining_rare)
+        if item_pair_key(item) not in covered_pairs
     ]
 
     return {
         "total_unique": total_uniq,
         "llm_budget": budget,
         "orthographic": ortho_pairs,
-        "llm_pool": selected_vector + selected_rare,
+        "llm_pool": llm_pool,
         "deferred_pool": deferred_pool,
-    }
-
-
-def verify_candidates_with_llm(
-    pair_label: str,
-    items: list[dict[str, Any]],
-    llm_completer: Callable[[str], str] | None = None,
-) -> dict[str, Any]:
-    if not items:
-        return {"pair": pair_label, "verified": [], "raw": ""}
-
-    prompt = (
-        "Ты лингвистический эксперт по региональным вариантам немецкого языка (DE / AT / CH). "
-        "Проверь элементы (пары кандидатов с контекстами ±1 предложение или редкие слова-зонды). "
-        "Отличи истинные смысловые/региональные эквиваленты от случайного тематического соседства. "
-        "Верни строго валидный JSON-массив объектов с полями: "
-        "word_a (или word), word_b (или null), is_equivalent (bool), relation_type, explanation_ru."
-    )
-    user_payload = json.dumps({"pair": pair_label, "items": items}, ensure_ascii=False)
-    caller = llm_completer or complete_once
-    raw = caller(f"{prompt}\n\nДанные:\n{user_payload}")
-
-    cleaned = raw.strip()
-    if cleaned.startswith("```"):
-        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.DOTALL).strip()
-
-    try:
-        parsed = json.loads(cleaned)
-    except json.JSONDecodeError:
-        parsed = []
-
-    return {
-        "pair": pair_label,
-        "verified": parsed if isinstance(parsed, list) else [],
-        "raw": raw,
     }
