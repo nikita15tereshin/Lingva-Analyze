@@ -21,6 +21,7 @@ from contextlib import contextmanager
 import pandas as pd
 import streamlit as st
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
@@ -35,6 +36,7 @@ from src.analysis.compare_llm import (
 from src.analysis.context import get_contexts_for_lemma
 from src.analysis.llm import analyze_document_qualitative
 from src.analysis.semantic import disambiguate_pending, pending_hits
+from src.db.crud import update_document_metadata
 from src.db.models import (
     Base,
     Document,
@@ -59,6 +61,8 @@ from src.services.document_service import process_and_store_document
 
 FILE_TYPES = ["txt", "pdf", "docx"]
 COUNTRIES = ["DE", "AT", "CH"]
+# Варианты страны в редакторе метаданных: пустое значение = «страна не указана».
+COUNTRY_EDIT_OPTIONS = ["", *COUNTRIES]
 CUSTOM_QUERY_TYPES = ["LEMMA_SET", "LEMMA_AND", "WORD_REGEX", "TEXT_REGEX"]
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 LLM_PAIR_COLUMNS = [
@@ -198,6 +202,43 @@ def _delete_document(doc_id: int) -> bool:
         db.delete(doc)  # sentences и lexical_index удаляются каскадом ORM
         db.commit()
     return True
+
+
+def _update_document_metadata(
+    doc_id: int,
+    country: str | None,
+    external_code: str | None,
+) -> dict | None:
+    """Сохраняет метаданные документа (страна, код) через CRUD-слой.
+
+    Возвращает {'id', 'filename', 'country', 'external_code'} обновлённой
+    записи или None, если документ уже удалён. Ошибки (ValueError по стране,
+    IntegrityError по занятому коду) пробрасываются в UI-форму.
+    """
+    with SessionLocal() as db:
+        doc = update_document_metadata(
+            db, doc_id, country=country, external_code=external_code
+        )
+        if doc is None:
+            return None
+        return {
+            "id": doc.id,
+            "filename": doc.filename,
+            "country": doc.country,
+            "external_code": doc.external_code,
+        }
+
+
+def _invalidate_documents_cache() -> None:
+    """Сбрасывает UI-кэш, зависящий от метаданных документов.
+
+    Сам список документов (_load_documents) читается из БД на каждом rerun и
+    не кэшируется st.cache_data, а вот результат сравнения в session_state
+    помнит страну/код на момент запуска: после правки метаданных его нужно
+    выкинуть, иначе в «Сравнении» останется старый AT.
+    """
+    for key in ("compare_res", "compare_llm_items", "compare_llm_used"):
+        st.session_state.pop(key, None)
 
 
 def _highlight_html(text: str, tokens) -> str:
@@ -866,6 +907,76 @@ def _render_llm_document_block(doc_id: int) -> None:
     )
 
 
+def _render_metadata_block(doc: dict) -> None:
+    """Редактирование метаданных выбранного документа (страна, код)."""
+    st.markdown("#### Метаданные документа")
+    st.caption(
+        "Страна (DE / AT / CH) используется в «Сравнении» и матрице, "
+        "код (например, DE-01) — сквозной идентификатор документа. "
+        "Пустое значение допустимо: страна будет считаться неуказанной."
+    )
+    doc_id = doc["id"]
+    current_country = doc.get("country") or ""
+    current_code = doc.get("external_code") or ""
+
+    with st.form(f"docs_metadata_form_{doc_id}"):
+        col_c, col_code = st.columns(2)
+        country = col_c.selectbox(
+            "Страна",
+            COUNTRY_EDIT_OPTIONS,
+            index=(
+                COUNTRY_EDIT_OPTIONS.index(current_country)
+                if current_country in COUNTRY_EDIT_OPTIONS
+                else 0
+            ),
+            format_func=lambda value: value or "— не указана",
+            key=f"docs_meta_country_{doc_id}",
+        )
+        external_code = col_code.text_input(
+            "Код (например, DE-01)",
+            value=current_code,
+            max_chars=16,
+            key=f"docs_meta_code_{doc_id}",
+        )
+        submitted = st.form_submit_button("Сохранить метаданные")
+
+    if not submitted:
+        return
+
+    country_value = country.strip().upper() or None
+    code_value = external_code.strip() or None
+    if country_value == (current_country or None) and code_value == (current_code or None):
+        st.info("Метаданные не изменились.")
+        return
+
+    try:
+        updated = _update_document_metadata(doc_id, country_value, code_value)
+    except ValueError as exc:
+        st.error(f"Некорректные метаданные: {exc}")
+        return
+    except IntegrityError as exc:
+        st.error(
+            "Не удалось сохранить метаданные: код уже используется другим документом "
+            f"или значение нарушает ограничение схемы ({exc.orig})."
+        )
+        return
+    except Exception as exc:  # noqa: BLE001 - ошибку показываем пользователю
+        st.error(f"Не удалось сохранить метаданные: {exc}")
+        return
+
+    if updated is None:
+        st.warning(f"Документ id={doc_id} уже отсутствует в БД.")
+        return
+
+    _invalidate_documents_cache()
+    _flash(
+        "documents",
+        f"Метаданные сохранены: id={updated['id']} ({updated['filename']}) — "
+        f"страна = {updated['country'] or '—'}, код = {updated['external_code'] or '—'}.",
+    )
+    st.rerun()
+
+
 def _render_delete_block(doc_id: int) -> None:
     """Удаление выбранного документа вместе с индексом и hits."""
     st.markdown("#### Удаление документа")
@@ -923,7 +1034,11 @@ def render_documents_tab(docs: list[dict]) -> None:
     st.dataframe(pd.DataFrame(table_rows), width="stretch", hide_index=True)
 
     doc_id = _document_select(st, "Документ для действий", docs, "docs_action_doc", 0)
+    selected_doc = next((doc for doc in docs if doc["id"] == doc_id), None)
     st.divider()
+    if selected_doc is not None:
+        _render_metadata_block(selected_doc)
+        st.divider()
     _render_kwic_block(doc_id)
     st.divider()
     _render_llm_document_block(doc_id)

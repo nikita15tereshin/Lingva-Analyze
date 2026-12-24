@@ -8,6 +8,13 @@ from src.nlp.sanitize import clean_lemma_pos, sanitize_text
 # Размер батча для чтения/вставки токенов (не упираемся в лимит параметров).
 TOKEN_BATCH_SIZE = 500
 
+# Допустимые страны документа: совпадает с CHECK-ограничением ck_documents_country
+# (см. src/db/models.py) и валидацией API (src/api/main.py:VALID_COUNTRIES).
+VALID_DOCUMENT_COUNTRIES = ("DE", "AT", "CH")
+
+# Сентинел «поле не передано» для частичного обновления метаданных.
+_UNSET = object()
+
 
 def _token_upsert_stmt(db: Session, values: list[dict]):
     """INSERT ... ON CONFLICT (lemma, pos) DO NOTHING.
@@ -63,6 +70,54 @@ def create_document(
     db.commit()
     db.refresh(db_doc)
     return db_doc
+
+
+def normalize_document_country(country: str | None) -> str | None:
+    """Нормализует страну документа к 'DE'/'AT'/'CH' либо к None (не указана).
+
+    Пустая строка/None очищают значение. Недопустимая страна — ValueError,
+    чтобы не ловить DataError/IntegrityError на CHECK-ограничении схемы.
+    """
+    clean = (country or "").strip().upper() or None
+    if clean is not None and clean not in VALID_DOCUMENT_COUNTRIES:
+        raise ValueError(
+            f"Страна должна быть одной из {list(VALID_DOCUMENT_COUNTRIES)}, получено: {country!r}"
+        )
+    return clean
+
+
+def update_document_metadata(
+    db: Session,
+    doc_id: int,
+    country=_UNSET,
+    external_code=_UNSET,
+    doc_type=_UNSET,
+) -> Document | None:
+    """Обновляет метаданные документа (страна, код, тип) в одной транзакции.
+
+    Поля, которые не переданы (сентинел _UNSET), не меняются. Пустая строка
+    или None очищают значение. Возвращает обновлённый Document или None,
+    если документа нет. При IntegrityError (например, занятый external_code)
+    транзакция откатывается и исключение пробрасывается вызывающему коду.
+    """
+    doc = db.get(Document, doc_id)
+    if doc is None:
+        return None
+
+    if country is not _UNSET:
+        doc.country = normalize_document_country(country)
+    if external_code is not _UNSET:
+        doc.external_code = (external_code or "").strip() or None
+    if doc_type is not _UNSET:
+        doc.doc_type = (doc_type or "").strip() or None
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(doc)
+    return doc
 
 
 def save_nlp_data_to_db(db: Session, doc_id: int, nlp_data: dict):
