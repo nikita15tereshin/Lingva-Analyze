@@ -344,6 +344,17 @@ def save_verified_compare_items(
 
 # relation_type для пар: лексический эквивалент или функциональный аналог.
 _DISCOVERY_RELATION_TYPES = ("lexical_equivalent", "functional_equivalent")
+# Полная таксономия типов соответствий (T5). Значения в нижнем регистре и
+# совместимы с существующими relation_type (lexical/functional_equivalent).
+RELATION_TYPES = (
+    "exact_match",
+    "orthographic_variant",
+    "lexical_equivalent",
+    "functional_equivalent",
+    "conceptual_overlap",
+    "institutional_difference",
+    "insufficient_evidence",
+)
 # Батч верификации: 15-20 элементов на один LLM-вызов.
 _VERIFY_BATCH_SIZE = 15
 # Детерминированная температура для нового контура Discovery/Verification.
@@ -404,8 +415,18 @@ def build_discovery_payload(res: dict, max_terms_per_side: int | None = None) ->
 
 def _norm_relation_type(value: object) -> str:
     rel = str(value or "").strip().lower()
-    if rel in _DISCOVERY_RELATION_TYPES:
+    if rel in RELATION_TYPES:
         return rel
+    if "institutional" in rel or "институц" in rel:
+        return "institutional_difference"
+    if "overlap" in rel or "пересеч" in rel or "conceptual" in rel or "концепт" in rel:
+        return "conceptual_overlap"
+    if "orthograph" in rel or "орфограф" in rel:
+        return "orthographic_variant"
+    if "insufficient" in rel or "недостаточ" in rel:
+        return "insufficient_evidence"
+    if "exact" in rel or "точн" in rel:
+        return "exact_match"
     if "functional" in rel or "функц" in rel:
         return "functional_equivalent"
     if "lexical" in rel or "лексич" in rel or "equival" in rel:

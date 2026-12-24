@@ -13,6 +13,12 @@ import pandas as pd
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from src.analysis.layers import (
+    LAYER_DEPARTMENTAL,
+    LAYER_LEGAL,
+    LAYER_LEXICAL,
+    classify_regional_layer,
+)
 from src.db.models import Hit, QueryParameter, Sentence
 from src.query import engine
 
@@ -173,9 +179,9 @@ _COMPARE_LLM_PAIR_COLUMNS = [
 ]
 # Лист «Орфография»: детерминированные пары ß <-> ss.
 _COMPARE_ORTHO_COLUMNS = ["word_a", "word_b", "confidence"]
-# Лист «Регионализмы»: одиночные термины (side A/B).
+# Лист «Регионализмы»: одиночные термины (side A/B) + слой (lexical/legal/departmental).
 _COMPARE_REGIONAL_COLUMNS = [
-    "side", "country", "lemma", "meaning", "confidence", "contexts",
+    "side", "country", "lemma", "meaning", "confidence", "contexts", "layer",
 ]
 _COMPARE_VOCABULARY_COLUMNS = [
     "type", "lemma", "word_forms", "freq_a", "freq_b",
@@ -259,8 +265,28 @@ def _comparison_summary_rows(compare_res: dict, llm_items) -> list[dict]:
     exact_rows = _comparison_exact_rows(compare_res)
     ortho_rows = _comparison_ortho_rows(compare_res)
     regional_rows = _comparison_regional_rows(compare_res, llm_items)
-    regional_a = sum(1 for row in regional_rows if row.get("side") == "A")
-    regional_b = sum(1 for row in regional_rows if row.get("side") == "B")
+    # Счётчик регионализмов не включает ведомственный слой (departmental_term),
+    # иначе ведомственные метрики завышают число регионализмов.
+    regional_a = sum(
+        1 for row in regional_rows
+        if row.get("side") == "A" and row.get("layer") != LAYER_DEPARTMENTAL
+    )
+    regional_b = sum(
+        1 for row in regional_rows
+        if row.get("side") == "B" and row.get("layer") != LAYER_DEPARTMENTAL
+    )
+    regional_total = sum(
+        1 for row in regional_rows if row.get("layer") != LAYER_DEPARTMENTAL
+    )
+    lexical_total = sum(
+        1 for row in regional_rows if row.get("layer") == LAYER_LEXICAL
+    )
+    legal_total = sum(
+        1 for row in regional_rows if row.get("layer") == LAYER_LEGAL
+    )
+    departmental_total = sum(
+        1 for row in regional_rows if row.get("layer") == LAYER_DEPARTMENTAL
+    )
     sem_candidates = compare_res.get("semantic_candidates") or {}
     overflow_total = len(sem_candidates.get("distinctive_overflow_a") or []) + len(
         sem_candidates.get("distinctive_overflow_b") or []
@@ -281,7 +307,10 @@ def _comparison_summary_rows(compare_res: dict, llm_items) -> list[dict]:
         ("Орфографических пар (ß ↔ ss)", len(ortho_rows)),
         ("Регионализмов A", regional_a),
         ("Регионализмов B", regional_b),
-        ("Регионализмов всего", len(regional_rows)),
+        ("Регионализмов всего", regional_total),
+        ("Лексических регионализмов", lexical_total),
+        ("Правовых/институциональных реалий", legal_total),
+        ("Ведомственных терминов (слой)", departmental_total),
     ]
     return [{"Показатель": name, "Значение": value} for name, value in rows]
 
@@ -382,6 +411,7 @@ def _comparison_regional_rows(compare_res: dict, llm_items) -> list[dict]:
             "meaning": meaning,
             "confidence": confidence,
             "contexts": " | ".join(_clean_contexts(contexts)),
+            "layer": classify_regional_layer(lemma, meaning),
         })
 
     # 1) LLM-регионализмы (приоритет)

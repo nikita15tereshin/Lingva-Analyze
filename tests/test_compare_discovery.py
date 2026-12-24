@@ -640,3 +640,38 @@ def test_semantic_candidates_overflow_keeps_rare_unique(db):
     )
 
 
+# --- 14. T5: 3 слоя регионализмов и таксономия relation_type ---------------
+
+def test_classify_regional_layer_separates_layers():
+    from src.analysis.layers import (
+        LAYER_DEPARTMENTAL, LAYER_LEGAL, LAYER_LEXICAL, classify_regional_layer,
+    )
+    assert classify_regional_layer("Marille", "Aprikose", "AT") == LAYER_LEXICAL
+    assert classify_regional_layer("Velo", "Fahrrad", "CH") == LAYER_LEXICAL
+    assert classify_regional_layer(
+        "BetmG", "Betäubungsmittelgesetz", "CH") == LAYER_LEGAL
+    assert classify_regional_layer("AIG", "", "CH") == LAYER_LEGAL
+    assert classify_regional_layer(
+        "Bundesheer", "Bundeswehr", "AT") == LAYER_LEGAL
+    assert classify_regional_layer(
+        "Häufigkeitszahl", "Häufigkeitszahl", "DE") == LAYER_DEPARTMENTAL
+    assert classify_regional_layer(
+        "Aufklärungsquote", "Aufklärungsquote", "DE") == LAYER_DEPARTMENTAL
+
+
+def test_norm_relation_type_full_taxonomy():
+    from src.analysis.compare_llm import RELATION_TYPES, _norm_relation_type
+    assert set(RELATION_TYPES) >= {
+        "exact_match", "orthographic_variant", "lexical_equivalent",
+        "functional_equivalent", "conceptual_overlap",
+        "institutional_difference", "insufficient_evidence",
+    }
+    assert _norm_relation_type("lexical") == "lexical_equivalent"
+    assert _norm_relation_type("functional") == "functional_equivalent"
+    assert _norm_relation_type("conceptual_overlap") == "conceptual_overlap"
+    assert _norm_relation_type("institutional") == "institutional_difference"
+    assert _norm_relation_type("orthographic_variant") == "orthographic_variant"
+    assert _norm_relation_type("exact") == "exact_match"
+    assert _norm_relation_type("недостаточно") == "insufficient_evidence"
+
+

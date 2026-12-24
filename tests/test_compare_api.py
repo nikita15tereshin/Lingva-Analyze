@@ -363,13 +363,17 @@ def test_export_comparison_xlsx_structure_matches_ui():
 
     reg_headers, regional = _rows("Регионализмы")
     assert reg_headers == ["side", "country", "lemma", "meaning",
-                           "confidence", "contexts"]
+                           "confidence", "contexts", "layer"]
     keys = [(row["side"], row["lemma"]) for row in regional]
     assert len(keys) == len(set(keys))  # без дублей
     assert ("A", "Marille") in keys
     assert ("B", "Billett") in keys
     assert ("B", "BetmG") in keys
     assert all(row["lemma"] for row in regional)
+    layers = {(row["side"], row["lemma"]): row["layer"] for row in regional}
+    assert layers[("A", "Marille")] == "lexical_regionalism"
+    assert layers[("B", "Billett")] == "lexical_regionalism"
+    assert layers[("B", "BetmG")] == "legal_institution"
 
     vocab_headers, vocab = _rows("Общая и уникальная лексика")
     lemmas = {row["lemma"] for row in vocab}
@@ -383,6 +387,9 @@ def test_export_comparison_xlsx_structure_matches_ui():
     assert summary_map["Регионализмов A"] == 1
     assert summary_map["Регионализмов B"] == 2
     assert summary_map["Регионализмов всего"] == 3
+    assert summary_map["Лексических регионализмов"] == 2
+    assert summary_map["Правовых/институциональных реалий"] == 1
+    assert summary_map["Ведомственных терминов (слой)"] == 0
 
 
 def test_api_compare_endpoint(db_session, monkeypatch):
@@ -584,3 +591,31 @@ def test_export_summary_includes_overflow_counter():
     summary = list(wb["Сводка"].iter_rows(values_only=True))
     smap = {r[0]: r[1] for r in summary[1:]}
     assert smap["Кандидатов сверх окна (overflow)"] == 2
+
+
+def test_regionalism_counter_excludes_departmental_layer():
+    """T5: ведомственный слой не завышает счётчик регионализмов."""
+    from openpyxl import load_workbook
+
+    res = {"unique_a_regional": [
+        {"lemma": "Häufigkeitszahl", "region": "DE",
+         "meaning": "Häufigkeitszahl", "contexts": ["ctx"]},
+        {"lemma": "Marille", "region": "AT", "meaning": "Aprikose",
+         "contexts": []},
+    ]}
+    data = export_comparison_xlsx(res)
+    wb = load_workbook(io.BytesIO(data))
+    summary = list(wb["Сводка"].iter_rows(values_only=True))
+    smap = {r[0]: r[1] for r in summary[1:]}
+    assert smap["Регионализмов A"] == 1                 # только Marille
+    assert smap["Лексических регионализмов"] == 1
+    assert smap["Ведомственных терминов (слой)"] == 1
+    reg = list(wb["Регионализмы"].iter_rows(values_only=True))
+    headers = list(reg[0])
+    assert "layer" in headers
+    layers = {
+        row[headers.index("lemma")]: row[headers.index("layer")]
+        for row in reg[1:]
+    }
+    assert layers["Häufigkeitszahl"] == "departmental_term"
+    assert layers["Marille"] == "lexical_regionalism"
