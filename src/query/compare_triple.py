@@ -39,6 +39,9 @@ TRIPLE_MATRIX_COLUMNS = [
     "layer", "source", "absent_variants",
 ]
 
+# Лимит списка лемм на каждую корзину общей/уникальной лексики (T10).
+TRIPLE_VOCAB_LIMIT = 500
+
 
 def _freq(index: dict, lemma: str | None) -> int:
     return len(index.get(lemma) or []) if lemma else 0
@@ -160,6 +163,56 @@ def _build_lexical_pair_rows(db: Session, indexes, key_maps, keys) -> list[dict]
     return rows
 
 
+def _cross_variant_vocab(indexes, key_maps, keys, pos_maps,
+                         limit: int = TRIPLE_VOCAB_LIMIT):
+    """Общая/уникальная лексика по трём корпусам (T10).
+
+    shared_all_3 = DE∩CH∩AT; shared_DE_CH = (DE∩CH)−AT; shared_DE_AT = (DE∩AT)−CH;
+    shared_CH_AT = (CH∩AT)−DE; unique_DE/CH/AT — только в одном корпусе.
+    Учитываются семантические POS и отсев шума. Возвращает (vocabulary, counts):
+    vocabulary[name] — до limit лемм (ранжирование по сумме частот), counts[name] —
+    полное число лемм в корзине.
+    """
+    de, ch, at = keys["DE"], keys["CH"], keys["AT"]
+    groups = {
+        "shared_all_3": de & ch & at,
+        "shared_DE_CH": (de & ch) - at,
+        "shared_DE_AT": (de & at) - ch,
+        "shared_CH_AT": (ch & at) - de,
+        "unique_DE": de - (ch | at),
+        "unique_CH": ch - (de | at),
+        "unique_AT": at - (de | ch),
+    }
+
+    def _word_for(low: str) -> str:
+        return next(key_maps[v][low] for v in VARIANTS if low in keys[v])
+
+    def _semantic_ok(low: str) -> bool:
+        for variant in VARIANTS:
+            if low in keys[variant]:
+                lemma = key_maps[variant][low]
+                if _pick_semantic_pos(pos_maps[variant].get(lemma) or [], lemma):
+                    return True
+        return False
+
+    vocabulary: dict[str, list[str]] = {}
+    counts: dict[str, int] = {}
+    for name, lows in groups.items():
+        eligible: list[tuple[int, str, str]] = []
+        for low in lows:
+            word = _word_for(low)
+            if _is_noise_lemma(word) or not _semantic_ok(low):
+                continue
+            total_freq = sum(_freq(indexes[v], key_maps[v].get(low)) for v in VARIANTS)
+            eligible.append((-total_freq, low, word))
+        counts[name] = len(eligible)
+        eligible.sort()
+        if limit and limit > 0:
+            eligible = eligible[:limit]
+        vocabulary[name] = [word for _neg, _low, word in eligible]
+    return vocabulary, counts
+
+
 def compare_documents_triple(
     db: Session,
     de_doc_id: int | None = None,
@@ -206,6 +259,9 @@ def compare_documents_triple(
 
     matrix = _build_exact_matrix_rows(indexes, key_maps, keys, pos_maps)
     matrix.extend(_build_lexical_pair_rows(db, indexes, key_maps, keys))
+    vocabulary, vocabulary_counts = _cross_variant_vocab(
+        indexes, key_maps, keys, pos_maps,
+    )
 
     by_type: dict[str, int] = {}
     for row in matrix:
@@ -218,4 +274,6 @@ def compare_documents_triple(
         "matrix": matrix,
         "matrix_total": len(matrix),
         "matrix_by_relation_type": by_type,
+        "vocabulary": vocabulary,
+        "vocabulary_counts": vocabulary_counts,
     }

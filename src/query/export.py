@@ -687,6 +687,8 @@ def _triple_summary_rows(triple_res: dict) -> list[dict]:
     rows.append(("Строк матрицы", int(triple_res.get("matrix_total") or len(matrix))))
     for rel, count in (triple_res.get("matrix_by_relation_type") or {}).items():
         rows.append((f"Тип связи: {rel}", count))
+    for name, count in (triple_res.get("vocabulary_counts") or {}).items():
+        rows.append((f"Лексика: {name}", count))
     return [{"Показатель": name, "Значение": value} for name, value in rows]
 
 
@@ -705,11 +707,21 @@ def _triple_matrix_rows(triple_res: dict) -> list[dict]:
     return rows
 
 
-def export_triple_xlsx(triple_res: dict) -> bytes:
-    """Книга XLSX по результату compare_documents_triple (T9).
+def _triple_vocab_rows(triple_res: dict) -> list[dict]:
+    """Строки листа «Общая и уникальная лексика» (3 корпуса, T10)."""
+    rows: list[dict] = []
+    for group, lemmas in (triple_res.get("vocabulary") or {}).items():
+        for lemma in lemmas or []:
+            rows.append({"group": group, "lemma": _clean_text(lemma)})
+    return rows
 
-    Листы: «Сводка» (варианты DE/CH/AT, объём корпуса, пороги, счётчики) и
-    «Матрица соответствий» (по строке на понятие: DE/CH/AT, тип связи, слой).
+
+def export_triple_xlsx(triple_res: dict) -> bytes:
+    """Книга XLSX по результату compare_documents_triple (T9/T10).
+
+    Листы: «Сводка» (варианты DE/CH/AT, объём корпуса, пороги, счётчики),
+    «Матрица соответствий» (DE/CH/AT, тип связи, слой) и
+    «Общая и уникальная лексика» (корзины shared_*/unique_* по 3 корпусам).
     """
     from src.query.compare_triple import TRIPLE_MATRIX_COLUMNS
 
@@ -724,4 +736,8 @@ def export_triple_xlsx(triple_res: dict) -> bytes:
             _triple_matrix_rows(triple_res),
             columns=TRIPLE_MATRIX_COLUMNS,
         ).to_excel(writer, sheet_name="Матрица соответствий", index=False)
+        pd.DataFrame(
+            _triple_vocab_rows(triple_res),
+            columns=["group", "lemma"],
+        ).to_excel(writer, sheet_name="Общая и уникальная лексика", index=False)
     return buffer.getvalue()
