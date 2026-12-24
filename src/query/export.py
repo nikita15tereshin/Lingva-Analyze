@@ -198,6 +198,11 @@ _COMPARE_EXACT_COLUMNS = [
     "word_forms_a", "word_forms_b", "contexts_a", "contexts_b",
     "pages_a", "pages_b",
 ]
+# Лист «Служебные слова и аббревиатуры» (отдельный слой, T4).
+_COMPARE_FUNCTION_COLUMNS = [
+    "lemma", "kind", "freq_a", "freq_b",
+    "word_forms_a", "word_forms_b", "contexts_a", "contexts_b",
+]
 # Лист «QA_Rejects»: отбракованные/спорные элементы с причиной (T7).
 _COMPARE_QA_COLUMNS = ["source", "lemma", "reason", "detail"]
 
@@ -273,12 +278,35 @@ def _comparison_exact_rows(compare_res: dict) -> list[dict]:
     return rows
 
 
+def _comparison_function_rows(compare_res: dict) -> list[dict]:
+    """Строки листа «Служебные слова и аббревиатуры» (T4, отдельный слой)."""
+    rows: list[dict] = []
+    for item in compare_res.get("function_words") or []:
+        if not isinstance(item, dict):
+            continue
+        lemma = _clean_text(item.get("lemma"))
+        if _is_noise_report_lemma(lemma):
+            continue
+        rows.append({
+            "lemma": lemma,
+            "kind": item.get("kind") or "",
+            "freq_a": item.get("freq_a", 0),
+            "freq_b": item.get("freq_b", 0),
+            "word_forms_a": ", ".join(_clean_forms(item.get("word_forms_a"))),
+            "word_forms_b": ", ".join(_clean_forms(item.get("word_forms_b"))),
+            "contexts_a": " | ".join(_clean_contexts(item.get("contexts_a"))),
+            "contexts_b": " | ".join(_clean_contexts(item.get("contexts_b"))),
+        })
+    return rows
+
+
 def _comparison_summary_rows(compare_res: dict, llm_items) -> list[dict]:
     """Строки листа «Сводка»: метаданные документов и актуальные счётчики."""
     doc_a = compare_res.get("doc_a") or {}
     doc_b = compare_res.get("doc_b") or {}
     pairs_rows = _comparison_pairs_rows(compare_res, llm_items)
     exact_rows = _comparison_exact_rows(compare_res)
+    function_rows = _comparison_function_rows(compare_res)
     ortho_rows = _comparison_ortho_rows(compare_res)
     regional_rows = _comparison_regional_rows(compare_res, llm_items)
     # Счётчик регионализмов не включает ведомственный слой (departmental_term),
@@ -320,6 +348,7 @@ def _comparison_summary_rows(compare_res: dict, llm_items) -> list[dict]:
         ("Кандидатов сверх окна (overflow)", overflow_total),
         ("Пар A ↔ B", len(pairs_rows)),
         ("Общих терминов (EXACT_MATCH)", len(exact_rows)),
+        ("Служебных слов/аббревиатур", len(function_rows)),
         ("Орфографических пар (ß ↔ ss)", len(ortho_rows)),
         ("Регионализмов A", regional_a),
         ("Регионализмов B", regional_b),
@@ -581,7 +610,8 @@ def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
     4) «Регионализмы» — без дублей: LLM + опциональный словарный слой БД;
     5) «Общая и уникальная лексика» — без безбуквенного шума;
     6) «Общие термины (EXACT_MATCH)» — одинаковые леммы обоих документов;
-    7) «QA_Rejects» — отбракованные/спорные элементы с причиной (T7).
+    7) «Служебные слова и аббревиатуры» — отдельный слой (T4);
+    8) «QA_Rejects» — отбракованные/спорные элементы с причиной (T7).
 
     llm_items может быть списком элементов (kind lexical_pair/regional_word)
     либо словарём {"pairs": [...], "regionalisms": [...]}.
@@ -620,6 +650,11 @@ def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
             _comparison_exact_rows(compare_res),
             columns=_COMPARE_EXACT_COLUMNS,
         ).to_excel(writer, sheet_name="Общие термины (EXACT_MATCH)", index=False)
+
+        pd.DataFrame(
+            _comparison_function_rows(compare_res),
+            columns=_COMPARE_FUNCTION_COLUMNS,
+        ).to_excel(writer, sheet_name="Служебные слова и аббревиатуры", index=False)
 
         pd.DataFrame(
             _comparison_qa_reject_rows(compare_res, llm_items),

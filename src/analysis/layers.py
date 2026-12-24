@@ -60,3 +60,37 @@ def classify_regional_layer(lemma: str, meaning: str = "", country: str = "") ->
     if _DEPARTMENTAL_RE.search(text):
         return LAYER_DEPARTMENTAL
     return LAYER_LEXICAL
+
+
+# --- T4: отдельный слой служебных слов и аббревиатур ------------------------
+
+# Ядро служебной лексики отчётов (ADV/ADP/аббревиатуры), значимое для
+# сопоставления. Расширяется без изменения движка.
+FUNCTION_WORDS = frozenset({
+    "insgesamt", "gesamt", "total", "inklusive", "einschließlich", "inkl",
+    "einschl", "zzgl", "bzw", "usw", "etc", "ca", "etwa", "rund",
+    "mindestens", "höchstens", "jeweils", "davon", "dazu", "sowie",
+    "sowohl", "gegenüber", "darunter", "hierbei", "hierzu",
+})
+
+_ABBREV_RE = re.compile(r"^[A-Za-zÄÖÜäöüß]{1,7}\.?$")
+
+
+def is_abbreviation(lemma: str) -> bool:
+    """Аббревиатура: AIG, BetmG, PVB или сокращение с точкой (inkl., einschl.)."""
+    text = (lemma or "").strip()
+    if not text or " " in text or not _ABBREV_RE.match(text):
+        return False
+    if text.endswith("."):
+        return True
+    return sum(1 for ch in text if ch.isupper()) >= 2
+
+
+def is_function_word_candidate(lemma: str) -> bool:
+    """Служебное слово/аббревиатура для отдельного слоя (T4), не регионализм."""
+    text = (lemma or "").strip()
+    if not text:
+        return False
+    if text.lower().rstrip(".") in FUNCTION_WORDS:
+        return True
+    return is_abbreviation(text)

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from src.analysis.compare import find_unique_lemmas
 from src.analysis.regional_synonyms import ALLOWED_POS, normalize_ss
+from src.analysis.layers import is_abbreviation, is_function_word_candidate
 from src.db.crud import get_document_index_from_db
 from src.db.models import Document, LexicalIndex, Sentence, Token
 from src.dictionaries.glossary import load_approved_dictionary
@@ -18,6 +19,8 @@ _WORD_FORMS_LIMIT = 5
 _SHARED_VOCABULARY_LIMIT = 100
 # Лимит топа общих терминов (EXACT_MATCH) в отчёте.
 _EXACT_MATCH_LIMIT = 500
+# Лимит слоя служебных слов/аббревиатур (T4).
+_FUNCTION_WORD_LIMIT = 300
 # Заглушка POS для документов без разметки (Token.pos default в models.py).
 _POS_FALLBACK = "_"
 # Семантический пул: полнозначные части речи + fallback без разметки.
@@ -824,6 +827,64 @@ def _collect_exact_matches(
     return rows
 
 
+def _collect_function_words(
+    db: Session,
+    doc_a_id: int,
+    doc_b_id: int,
+    index_a: dict,
+    index_b: dict,
+    limit: int = _FUNCTION_WORD_LIMIT,
+    max_contexts: int = 2,
+) -> list[dict]:
+    """Отдельный слой служебных слов и аббревиатур (T4).
+
+    Не смешивается с регионализмами: собирает леммы-аббревиатуры (AIG, PVB,
+    inkl., einschl., ...) и служебные слова (insgesamt, total, ...) из обоих
+    документов, с частотой, словоформами и контекстами. Ранжирование — по сумме
+    частот (freq_a + freq_b), затем по алфавиту; лимит limit.
+    """
+    candidates = sorted(
+        {
+            lemma
+            for lemma in (set(index_a) | set(index_b))
+            if lemma and not _is_noise_lemma(lemma)
+            and is_function_word_candidate(lemma)
+        },
+        key=lambda lem: (
+            -(len(index_a.get(lem) or []) + len(index_b.get(lem) or [])),
+            lem.lower(),
+        ),
+    )
+    if not candidates:
+        return []
+    candidates = candidates[: limit * 2] if limit and limit > 0 else candidates
+
+    info_a = _batch_contexts_for_lemmas(
+        db, doc_a_id, candidates, max_contexts=max_contexts,
+    )
+    info_b = _batch_contexts_for_lemmas(
+        db, doc_b_id, candidates, max_contexts=max_contexts,
+    )
+
+    rows: list[dict] = []
+    for lemma in candidates:
+        entry_a = info_a.get(lemma) or {}
+        entry_b = info_b.get(lemma) or {}
+        rows.append({
+            "lemma": lemma,
+            "kind": "abbreviation" if is_abbreviation(lemma) else "function_word",
+            "freq_a": len(index_a.get(lemma) or []),
+            "freq_b": len(index_b.get(lemma) or []),
+            "word_forms_a": list(entry_a.get("word_forms") or []),
+            "word_forms_b": list(entry_b.get("word_forms") or []),
+            "contexts_a": list(entry_a.get("contexts") or [])[:max_contexts],
+            "contexts_b": list(entry_b.get("contexts") or [])[:max_contexts],
+        })
+        if limit and limit > 0 and len(rows) >= limit:
+            break
+    return rows
+
+
 def compare_documents(
     db: Session,
     doc_a_id: int,
@@ -859,6 +920,9 @@ def compare_documents(
         db, doc_a_id, doc_b_id, index_a, index_b,
     )
     exact_matches = _collect_exact_matches(
+        db, doc_a_id, doc_b_id, index_a, index_b,
+    )
+    function_words = _collect_function_words(
         db, doc_a_id, doc_b_id, index_a, index_b,
     )
     _notify(progress, "shared_vocabulary", 1, 1)
@@ -912,6 +976,7 @@ def compare_documents(
         "shared_total": len(shared_lemmas),
         "shared_vocabulary": shared_vocabulary,
         "exact_matches": exact_matches,
+        "function_words": function_words,
         "unique_a_regional": unique_a_regional,
         "unique_b_regional": unique_b_regional,
         "semantic_candidates": semantic_candidates,

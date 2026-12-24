@@ -337,7 +337,7 @@ def test_export_comparison_xlsx_structure_matches_ui():
     assert wb.sheetnames == [
         "Сводка", "Найденные пары", "Орфография", "Регионализмы",
         "Общая и уникальная лексика", "Общие термины (EXACT_MATCH)",
-        "QA_Rejects",
+        "Служебные слова и аббревиатуры", "QA_Rejects",
     ]
 
     def _rows(sheet: str):
@@ -667,3 +667,65 @@ def test_compare_documents_exact_matches_carry_page_evidence(db_session):
     exact = {it["lemma"]: it for it in res["exact_matches"]}
     assert exact["Betrug"]["context_pages_a"] == [3]
     assert exact["Betrug"]["context_pages_b"] == [7]
+
+
+def test_function_word_and_abbreviation_detection():
+    """T4: детектор служебных слов/аббревиатур."""
+    from src.analysis.layers import is_abbreviation, is_function_word_candidate
+    assert is_abbreviation("AIG") is True
+    assert is_abbreviation("inkl.") is True
+    assert is_abbreviation("einschl.") is True
+    assert is_abbreviation("Marille") is False
+    assert is_abbreviation("insgesamt") is False
+    assert is_function_word_candidate("insgesamt") is True
+    assert is_function_word_candidate("inkl.") is True
+    assert is_function_word_candidate("einschl.") is True
+    assert is_function_word_candidate("total") is True
+    assert is_function_word_candidate("Marille") is False
+
+
+def test_compare_documents_collects_function_words_layer(db_session):
+    """T4: служебные слова/аббревиатуры — отдельный слой, не регионализм."""
+    db, _ = db_session
+    doc_a = create_document(db, filename="DE-f.pdf", country="DE")
+    doc_b = create_document(db, filename="CH-f.pdf", country="CH")
+    save_nlp_data_to_db(db, doc_a.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "insgesamt", "lemma": "insgesamt", "pos": "ADV"},
+        {"word": "Marille", "lemma": "Marille", "pos": "NOUN"},
+    ]}]})
+    save_nlp_data_to_db(db, doc_b.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "insgesamt", "lemma": "insgesamt", "pos": "ADV"},
+        {"word": "inkl.", "lemma": "inkl.", "pos": "ADP"},
+    ]}]})
+    res = compare_documents(db, doc_a.id, doc_b.id)
+    fw = {it["lemma"]: it for it in res["function_words"]}
+    assert fw["insgesamt"]["kind"] == "function_word"
+    assert fw["insgesamt"]["freq_a"] == 1 and fw["insgesamt"]["freq_b"] == 1
+    assert fw["inkl."]["kind"] == "abbreviation"
+    assert "Marille" not in fw  # не служебное слово/аббревиатура
+
+
+def test_export_function_words_sheet_and_counter():
+    """T4: лист «Служебные слова и аббревиатуры» и счётчик в «Сводке»."""
+    from openpyxl import load_workbook
+
+    res = {"function_words": [
+        {"lemma": "insgesamt", "kind": "function_word", "freq_a": 3, "freq_b": 2,
+         "word_forms_a": ["insgesamt"], "word_forms_b": ["insgesamt"],
+         "contexts_a": ["ctx"], "contexts_b": []},
+        {"lemma": "inkl.", "kind": "abbreviation", "freq_a": 0, "freq_b": 5,
+         "word_forms_a": [], "word_forms_b": ["inkl."],
+         "contexts_a": [], "contexts_b": ["ctx"]},
+    ]}
+    data = export_comparison_xlsx(res)
+    wb = load_workbook(io.BytesIO(data))
+    assert "Служебные слова и аббревиатуры" in wb.sheetnames
+    rows = list(wb["Служебные слова и аббревиатуры"].iter_rows(values_only=True))
+    headers = list(rows[0])
+    assert headers == [
+        "lemma", "kind", "freq_a", "freq_b",
+        "word_forms_a", "word_forms_b", "contexts_a", "contexts_b",
+    ]
+    summary = list(wb["Сводка"].iter_rows(values_only=True))
+    smap = {r[0]: r[1] for r in summary[1:]}
+    assert smap["Служебных слов/аббревиатур"] == 2
