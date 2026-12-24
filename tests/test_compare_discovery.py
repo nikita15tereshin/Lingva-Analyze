@@ -208,6 +208,26 @@ def test_build_discovery_payload_uses_distinctive_terms():
     assert payload["terms_b"] == ["Drohung"]
 
 
+def test_build_discovery_payload_includes_overflow_and_function_words():
+    """P1: редкие (overflow) и служебные термины попадают в payload Discovery."""
+    res = {
+        "doc_a": {"country": "DE"},
+        "doc_b": {"country": "CH"},
+        "semantic_candidates": {
+            "distinctive_a": [{"lemma": "Bedrohung"}],
+            "distinctive_b": [{"lemma": "Drohung"}],
+            "distinctive_overflow_a": [{"lemma": "Dunkelziffer"}],
+            "distinctive_overflow_b": [{"lemma": "Wohnungseinbruchdiebstahl"}],
+        },
+        "function_words": [{"lemma": "insgesamt"}, {"lemma": "inkl."}],
+    }
+    payload = compare_llm.build_discovery_payload(res, max_terms_per_side=1)
+    assert payload["terms_a"] == ["Bedrohung", "Dunkelziffer", "insgesamt", "inkl"]
+    assert payload["terms_b"] == [
+        "Drohung", "Wohnungseinbruchdiebstahl", "insgesamt", "inkl",
+    ]
+
+
 # --- 5. Grounding: отсев выдуманных LLM-лемм ------------------------------
 
 def test_ground_discovered_items_drops_hallucinations_and_maps_case():

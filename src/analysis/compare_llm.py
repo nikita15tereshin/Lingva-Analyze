@@ -359,6 +359,8 @@ RELATION_TYPES = (
 _VERIFY_BATCH_SIZE = 15
 # Детерминированная температура для нового контура Discovery/Verification.
 _LLM_TEMPERATURE = 0.0
+# Второй батч Discovery: редкие уникальные + служебные термины (T3/T4).
+_RARE_TERMS_PER_SIDE = 300
 
 
 def _call_llm(llm_call, prompt: str) -> str:
@@ -377,12 +379,17 @@ def _is_discovery_term(value: str | None) -> bool:
     return bool(cleaned) and any(ch.isalpha() for ch in cleaned) and len(cleaned) >= 2
 
 
-def build_discovery_payload(res: dict, max_terms_per_side: int | None = None) -> dict:
-    """Payload шага Discovery: два очищенных списка дистинктивных терминов.
+def build_discovery_payload(
+    res: dict,
+    max_terms_per_side: int | None = None,
+    rare_terms_per_side: int | None = _RARE_TERMS_PER_SIDE,
+) -> dict:
+    """Payload шага Discovery: окно дистинктивных + редкие/служебные термины.
 
-    Берёт semantic_candidates.distinctive_a / distinctive_b (отбор в
-    src/query/compare.py), при их отсутствии — уникальные сэмплы. Никакого
-    эмбеддера/bge-m3 здесь не требуется.
+    Основное окно берётся из distinctive_a/b (лимит max_terms_per_side). Вторым
+    батчем добавляются редкие уникальные термины (distinctive_overflow_a/b) и
+    служебные слова/аббревиатуры (function_words), чтобы LLM-контур не терял
+    редкие правовые/ведомственные термины (T3/T4). Никакого эмбеддера не нужно.
     """
     sem = res.get("semantic_candidates") or {}
 
@@ -403,13 +410,38 @@ def build_discovery_payload(res: dict, max_terms_per_side: int | None = None) ->
             terms = terms[:max_terms_per_side]
         return terms
 
+    def _collect_rare(overflow_key: str) -> list[str]:
+        terms: list[str] = []
+        for item in sem.get(overflow_key) or []:
+            if isinstance(item, dict):
+                lemma = _clean_term(item.get("lemma") or "")
+                if _is_discovery_term(lemma) and lemma not in terms:
+                    terms.append(lemma)
+        for item in res.get("function_words") or []:
+            if isinstance(item, dict):
+                lemma = _clean_term(item.get("lemma") or "")
+                if _is_discovery_term(lemma) and lemma not in terms:
+                    terms.append(lemma)
+        if rare_terms_per_side and rare_terms_per_side > 0:
+            terms = terms[:rare_terms_per_side]
+        return terms
+
+    terms_a = _collect("distinctive_a", "unique_a_sample")
+    terms_b = _collect("distinctive_b", "unique_b_sample")
+    for term in _collect_rare("distinctive_overflow_a"):
+        if term not in terms_a:
+            terms_a.append(term)
+    for term in _collect_rare("distinctive_overflow_b"):
+        if term not in terms_b:
+            terms_b.append(term)
+
     doc_a = res.get("doc_a") or {}
     doc_b = res.get("doc_b") or {}
     return {
         "country_a": (doc_a.get("country") or "").strip().upper(),
         "country_b": (doc_b.get("country") or "").strip().upper(),
-        "terms_a": _collect("distinctive_a", "unique_a_sample"),
-        "terms_b": _collect("distinctive_b", "unique_b_sample"),
+        "terms_a": terms_a,
+        "terms_b": terms_b,
     }
 
 

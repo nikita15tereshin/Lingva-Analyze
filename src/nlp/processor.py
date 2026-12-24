@@ -16,7 +16,12 @@ _NOUN_POS = frozenset({"NOUN", "PROPN"})
 try:
     nlp = spacy.load(MODEL_NAME)
 except OSError:
-    print(f"Модель spaCy не найдена! Выполните: python -m spacy download {MODEL_NAME}")
+    print(
+        f"Модель spaCy {MODEL_NAME} не найдена! Выполните: "
+        f"python -m spacy download {MODEL_NAME}. "
+        "Для точной лемматизации составных слов используйте "
+        "SPACY_MODEL=de_core_news_lg."
+    )
     nlp = None
 
 
@@ -75,7 +80,11 @@ def process_text(text: str, chunk_size: int = DEFAULT_CHUNK_SIZE,
     предложение (T6: привязка соответствий к источнику).
     """
     if not nlp:
-        raise RuntimeError("Модель spaCy не загружена.")
+        raise RuntimeError(
+            f"Модель spaCy {MODEL_NAME} не загружена. Установите её или задайте "
+            "SPACY_MODEL=de_core_news_lg (python -m spacy download de_core_news_lg) "
+            "для корректной лемматизации составных слов."
+        )
 
     chunks = _split_text_chunks(text, max_chars=chunk_size)
     result = {"sentences": []}
