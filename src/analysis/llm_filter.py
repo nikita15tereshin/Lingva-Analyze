@@ -10,6 +10,10 @@ P1 (долженствование) и P3 (возможность/вероятн
 Вердикт пишется в Hit.resolution: llm — прошло фильтр, llm_rejected —
 отсеяно (такие попадания исключаются из статистики и контекстов, но остаются
 в БД, чтобы фильтр можно было сбросить и показать счётчик «осталось X из Y»).
+
+Страховка P1/P3: в LLM уходят только хиты модальных глаголов (MODAL_VERBS);
+не-модальные маркеры (erforderlich, notwendig, wahrscheinlich, vielleicht,
+wohl) не проверяются и не отсеиваются.
 """
 
 from sqlalchemy import func
@@ -67,6 +71,20 @@ _TRUE_VALUES = {"yes", "y", "ja", "да", "1", "true", "keep", "оставить
 _FALSE_VALUES = {"no", "n", "nein", "нет", "0", "false", "drop", "reject", "отсеять"}
 _CONTEXT_LIMIT = 300
 
+# Страховка P1/P3: в LLM на проверку модального значения уходят только хиты
+# модальных глаголов. Не-модальные маркеры (erforderlich/notwendig в P1,
+# wahrscheinlich/vielleicht/wohl в P3) остаются без отсева — иначе модель
+# выкидывает их из-за отсутствия модального глагола в предложении.
+MODAL_VERBS = frozenset({"sollen", "müssen", "dürfen", "mögen", "können"})
+
+
+def is_modal_hit(hit: Hit) -> bool:
+    """True, если хит пришёл от модального глагола (lemma в marker/word_form)."""
+    marker = (hit.matched_marker or "").strip().lower()
+    if marker in MODAL_VERBS:
+        return True
+    return False
+
 
 def _resolve_llm_call(llm_call):
     """Внешний llm_call (для тестов) либо настроенный провайдер из настроек."""
@@ -81,8 +99,13 @@ def _resolve_llm_call(llm_call):
 
 
 def _hits_in_scope(db: Session, parameter_code: str,
-                   document_id: int | None = None) -> list[tuple[Hit, str]]:
-    """Попадания параметра с текстом предложения (отсеянные LLM не берём)."""
+                   document_id: int | None = None,
+                   only_modal: bool = False) -> list[tuple[Hit, str]]:
+    """Попадания параметра с текстом предложения (отсеянные LLM не берём).
+
+    only_modal=True (P1/P3) — оставляет только хиты модальных глаголов:
+    не-модальные маркеры в LLM не отправляются и не отсеиваются.
+    """
     q = (
         db.query(Hit, Sentence.text)
         .join(Sentence, Hit.sentence_id == Sentence.id)
@@ -95,7 +118,10 @@ def _hits_in_scope(db: Session, parameter_code: str,
     )
     if document_id is not None:
         q = q.filter(Hit.document_id == document_id)
-    return [(hit, text or "") for hit, text in q.all()]
+    rows = [(hit, text or "") for hit, text in q.all()]
+    if only_modal:
+        rows = [(hit, text) for hit, text in rows if is_modal_hit(hit)]
+    return rows
 
 
 def parse_verdicts(raw: str) -> dict[int, bool]:
@@ -166,11 +192,17 @@ def _apply_verdict(hit: Hit, keep: bool, stats: dict) -> None:
 def filter_sentences_by_llm(db: Session, parameter_code: str, mode: str,
                             document_id: int | None = None, llm_call=None,
                             batch_size: int | None = None) -> dict:
-    """P1/P3: батчами по предложениям оставляет только целевое употребление модальности."""
-    rows = _hits_in_scope(db, parameter_code, document_id)
+    """P1/P3: батчами по предложениям оставляет только целевое употребление модальности.
+
+    В LLM уходят только хиты модальных глаголов (MODAL_VERBS); не-модальные
+    маркеры (erforderlich, notwendig / wahrscheinlich, vielleicht, wohl)
+    не проверяются и не отсеиваются.
+    """
+    rows = _hits_in_scope(db, parameter_code, document_id, only_modal=True)
     stats = {
         "mode": mode,
         "total": len(rows),
+        "checked": len(rows),
         "kept": 0,
         "rejected": 0,
         "batches": 0,

@@ -322,16 +322,29 @@ def run_dictionary(db: Session, param: QueryParameter, doc_ids: list[int]) -> in
     return created
 
 
-def run_frequency_range(db: Session, param: QueryParameter, doc_ids: list[int]) -> int:
+def run_frequency_range(db: Session, param: QueryParameter, doc_ids: list[int],
+                        min_freq: int | None = None, max_freq: int | None = None,
+                        min_letters: int | None = None) -> int:
     """Отдельный прогон (прикол А): леммы с частотой в документе от min до max.
 
     Маркеры задаются параметрами, не словами: {"min": 1, "max": 5}.
     Каждое такое слово фиксируется одним hit'ом на документ; word_form —
     любая встретившаяся форма, matched_marker — 'лемма x N'.
+
+    min_freq / max_freq / min_letters — необязательные переопределения из UI
+    (POST /run/{code}); без них берутся значения маркеров и FREQ_MIN_LETTERS.
     """
     cfg = json.loads(param.markers) if param.markers else {}
-    lo = int(cfg.get("min", 1))
-    hi = int(cfg.get("max", 5))
+    lo = int(min_freq if min_freq is not None else cfg.get("min", 1))
+    hi = int(max_freq if max_freq is not None else cfg.get("max", 5))
+    letters_min = int(
+        min_letters if min_letters is not None
+        else cfg.get("min_letters", FREQ_MIN_LETTERS)
+    )
+    if lo < 0 or hi < 0 or letters_min < 0:
+        raise ValueError("min_freq, max_freq и min_letters не могут быть отрицательными")
+    if lo > hi:
+        raise ValueError("min_freq не может быть больше max_freq")
 
     # LexicalIndex.document_id — виртуальное поле, в БД документ зашит в sentences
     doc_id_col = Sentence.document_id
@@ -348,8 +361,8 @@ def run_frequency_range(db: Session, param: QueryParameter, doc_ids: list[int]) 
 
     created = 0
     for document_id, lemma, count, form in rows:
-        # FREQ 1-5: только слова длиной строго больше 3 букв (минимум 4 буквы).
-        if not _has_enough_letters(lemma, FREQ_MIN_LETTERS):
+        # FREQ: только слова длиной не меньше min_letters (по умолчанию > 3 букв).
+        if not _has_enough_letters(lemma, letters_min):
             continue
         db.add(Hit(
             parameter_id=param.id,
@@ -383,8 +396,15 @@ def _runners_with_semantic() -> dict:
 
 def run_parameter(db: Session, param: QueryParameter,
                   document_ids: list[int] | None = None,
-                  countries: list[str] | None = None) -> dict:
-    """Прогон параметра по области корпуса. Повторный запуск заменяет старые hits."""
+                  countries: list[str] | None = None,
+                  min_freq: int | None = None,
+                  max_freq: int | None = None,
+                  min_letters: int | None = None) -> dict:
+    """Прогон параметра по области корпуса. Повторный запуск заменяет старые hits.
+
+    min_freq / max_freq / min_letters применяются только к FREQUENCY_RANGE
+    (переопределяют дефолты параметра из UI-полей «Частота от/до/Мин. букв»).
+    """
     runners = _runners_with_semantic()
     if param.query_type not in runners:
         raise ValueError(f"Неизвестный тип запроса: {param.query_type}")
@@ -394,7 +414,13 @@ def run_parameter(db: Session, param: QueryParameter,
         return {"parameter": param.code, "documents": 0, "hits": 0}
 
     _clear_previous_hits(db, param.id, doc_ids)
-    created = runners[param.query_type](db, param, doc_ids)
+    if param.query_type == "FREQUENCY_RANGE":
+        created = run_frequency_range(
+            db, param, doc_ids,
+            min_freq=min_freq, max_freq=max_freq, min_letters=min_letters,
+        )
+    else:
+        created = runners[param.query_type](db, param, doc_ids)
     db.commit()
 
     return {"parameter": param.code, "documents": len(doc_ids), "hits": created}
@@ -491,9 +517,25 @@ def hit_group_key(marker: str | None, word_form: str | None) -> str:
     return marker_text
 
 
+_FREQ_MARKER_RE = re.compile(r"^(?P<lemma>.+?)\s+x\s+(?P<count>\d+)$")
+
+
+def parse_frequency_marker(marker: str | None) -> tuple[str | None, int | None]:
+    """Разбор маркера FREQUENCY_RANGE «Jänner x 2» -> («Jänner», 2)."""
+    match = _FREQ_MARKER_RE.match((marker or "").strip())
+    if not match:
+        return None, None
+    return match.group("lemma").strip(), int(match.group("count"))
+
+
 def hits_with_context(db: Session, parameter_code: str, limit: int = 200,
                       document_id: int | None = None) -> list[dict]:
-    """Качественный материал (4.2): предложение целиком + сработавшая форма."""
+    """Качественный материал (4.2): предложение целиком + сработавшая форма.
+
+    Sentence присоединяется LEFT OUTER JOIN: у FREQUENCY_RANGE нет sentence_id
+    (hit на слово/документ), но такие попадания тоже должны попадать в выдачу —
+    с пустым предложением и частотой в поле frequency.
+    """
     q = (
         db.query(
             Hit,
@@ -503,7 +545,7 @@ def hits_with_context(db: Session, parameter_code: str, limit: int = 200,
             Document.external_code,
             Document.country,
         )
-        .join(Sentence, Hit.sentence_id == Sentence.id)
+        .outerjoin(Sentence, Hit.sentence_id == Sentence.id)
         .join(Document, Hit.document_id == Document.id)
         .join(QueryParameter, Hit.parameter_id == QueryParameter.id)
         .filter(QueryParameter.code == parameter_code, _not_rejected())
@@ -511,18 +553,23 @@ def hits_with_context(db: Session, parameter_code: str, limit: int = 200,
     if document_id is not None:
         q = q.filter(Hit.document_id == document_id)
     rows = q.order_by(Hit.id).limit(limit).all()
-    return [
-        {
+    items: list[dict] = []
+    for hit, text, page, filename, external_code, country in rows:
+        freq_lemma, freq_count = parse_frequency_marker(hit.matched_marker)
+        word = (
+            freq_lemma or hit_group_key(hit.matched_marker, hit.word_form)
+        ) if hit.sentence_id is None else hit_group_key(hit.matched_marker, hit.word_form)
+        items.append({
             "document": filename,
             "document_id": hit.document_id,
             "code": external_code,
             "country": country,
-            "sentence": text,
+            "sentence": text or "",
             "page": page,
             "marker": hit.matched_marker,
             "word_form": hit.word_form,
-            "word": hit_group_key(hit.matched_marker, hit.word_form),
+            "word": word,
+            "frequency": freq_count,
             "resolution": hit.resolution,
-        }
-        for hit, text, page, filename, external_code, country in rows
-    ]
+        })
+    return items

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { toast } from 'vue-sonner'
 import {
@@ -21,10 +21,12 @@ import type {
   ParameterPayload,
   ParameterStatisticsDto,
   PendingResponse,
+  RunPayload,
   RunResultDto,
 } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
 import { useDocumentsStore } from '@/stores/documents'
+import { useJobsStore } from '@/stores/jobs'
 import { useReferenceStore } from '@/stores/reference'
 import { apiErrorMessage, apiErrorStatus } from '@/lib/errors'
 import { highlightSegments } from '@/lib/highlight'
@@ -54,6 +56,7 @@ interface HitGroup {
 const referenceStore = useReferenceStore()
 const { parameters: params } = storeToRefs(referenceStore)
 const documentsStore = useDocumentsStore()
+const jobs = useJobsStore()
 const {
   items: documents,
   loaded: documentsLoaded,
@@ -65,12 +68,16 @@ const stats = ref<ParameterStatisticsDto | null>(null)
 const pending = ref<PendingResponse | null>(null)
 const loading = ref(false)
 const running = ref(false)
-const runningAll = ref(false)
+const runningAll = computed(() => jobs.matrix.active)
 const disambiguating = ref(false)
 const filtering = ref(false)
-const progress = ref('')
 const groupMode = ref<'words' | 'sentences'>('words')
 const expandedGroups = ref<Set<string>>(new Set())
+const bulkWithLlm = ref(false)
+const freqMin = ref(1)
+const freqMax = ref(5)
+const freqMinLetters = ref(4)
+const freqSearch = ref('')
 
 const filterCountry = ref('')
 const filterDocument = ref('')
@@ -128,6 +135,29 @@ const hitsWithSegments = computed<HitWithSegments[]>(() =>
 )
 
 const hasDocument = computed(() => selectedDocId.value !== null)
+const selectedDocLabel = computed(
+  () => documents.value.find((doc) => doc.id === selectedDocId.value)?.filename ?? '—',
+)
+const selectedDocCountry = computed(
+  () => documents.value.find((doc) => doc.id === selectedDocId.value)?.country ?? '—',
+)
+const isFreqParam = computed(() => selectedParam.value?.query_type === 'FREQUENCY_RANGE')
+const freqWordRows = computed(() => {
+  const rows = (stats.value?.by_marker ?? []).map((row) => {
+    const parsed = /^(.*?)\s+x\s+(\d+)$/.exec(row.marker)
+    return {
+      word: parsed ? parsed[1].trim() : row.marker,
+      frequency: parsed ? Number(parsed[2]) : 0,
+      documents: row.hits,
+    }
+  })
+  return rows.sort((a, b) => b.frequency - a.frequency || a.word.localeCompare(b.word))
+})
+const filteredFreqRows = computed(() => {
+  const query = freqSearch.value.trim().toLowerCase()
+  if (!query) return freqWordRows.value
+  return freqWordRows.value.filter((row) => row.word.toLowerCase().includes(query))
+})
 const llmFilter = computed(() => stats.value?.llm_filter ?? null)
 const llmFilterHint = computed(() => {
   const mode = llmFilter.value?.mode ?? ''
@@ -188,8 +218,20 @@ function documentParams() {
   return selectedDocId.value !== null ? { document_id: selectedDocId.value } : {}
 }
 
-function runPayload() {
-  return selectedDocId.value !== null ? { document_ids: [selectedDocId.value] } : undefined
+function numericOrUndefined(value: number | string): number | undefined {
+  const num = Number(value)
+  return Number.isFinite(num) ? num : undefined
+}
+
+function runPayload(): RunPayload {
+  const payload: RunPayload = {}
+  if (selectedDocId.value !== null) payload.document_ids = [selectedDocId.value]
+  if (isFreqParam.value) {
+    payload.min_freq = numericOrUndefined(freqMin.value)
+    payload.max_freq = numericOrUndefined(freqMax.value)
+    payload.min_letters = numericOrUndefined(freqMinLetters.value)
+  }
+  return payload
 }
 
 function syncSelectedDocument() {
@@ -315,31 +357,18 @@ async function runAll() {
     toast.warning('Выберите документ для прогона матрицы')
     return
   }
-  runningAll.value = true
-  let done = 0
-  const errors: string[] = []
-  try {
-    for (const param of params.value) {
-      progress.value = `Прогон ${param.code} (${done + 1}/${params.value.length})…`
-      try {
-        await apiV1.post<RunResultDto>(
-          `/run/${encodeURIComponent(param.code)}`,
-          runPayload(),
-        )
-      } catch (error) {
-        errors.push(`${param.code}: ${apiErrorMessage(error)}`)
-      }
-      done += 1
-    }
-  } finally {
-    runningAll.value = false
-    progress.value = ''
-  }
-  if (errors.length) {
-    toast.error(`Часть параметров не прогнана: ${errors.join('; ')}`)
-  } else {
-    toast.success(`Матрица прогнана: параметров ${done}`)
-  }
+  if (runningAll.value) return
+  resetGroups()
+  await jobs.startMatrixRun({
+    params: params.value,
+    documentId: selectedDocId.value,
+    useLlm: bulkWithLlm.value,
+    freq: {
+      minFreq: numericOrUndefined(freqMin.value) ?? 1,
+      maxFreq: numericOrUndefined(freqMax.value) ?? 5,
+      minLetters: numericOrUndefined(freqMinLetters.value) ?? 4,
+    },
+  })
   await loadStats()
 }
 
@@ -478,6 +507,18 @@ watch(selectedDocId, async (value, previous) => {
   await loadStats()
 })
 
+let firstActivation = true
+onActivated(async () => {
+  if (firstActivation) {
+    firstActivation = false
+    return
+  }
+  // В фоне мог загрузиться новый документ — обновляем список без сброса
+  // выбранного документа, фильтров, раскрытых групп и результатов.
+  await documentsStore.fetchAll()
+  syncSelectedDocument()
+})
+
 onMounted(async () => {
   try {
     await loadDocuments()
@@ -545,6 +586,35 @@ onMounted(async () => {
               {{ param.code }} — {{ param.name }} ({{ param.query_type }})
             </option>
           </select>
+          <template v-if="isFreqParam">
+            <label class="inline-flex h-9 shrink-0 items-center gap-1 text-xs text-slate-600">
+              Частота от
+              <input
+                v-model.number="freqMin"
+                type="number"
+                min="0"
+                class="h-9 w-16 rounded-md border border-hairline px-2 text-sm tabular-nums text-slate-700"
+              />
+            </label>
+            <label class="inline-flex h-9 shrink-0 items-center gap-1 text-xs text-slate-600">
+              до
+              <input
+                v-model.number="freqMax"
+                type="number"
+                min="0"
+                class="h-9 w-16 rounded-md border border-hairline px-2 text-sm tabular-nums text-slate-700"
+              />
+            </label>
+            <label class="inline-flex h-9 shrink-0 items-center gap-1 text-xs text-slate-600">
+              Мин. букв
+              <input
+                v-model.number="freqMinLetters"
+                type="number"
+                min="0"
+                class="h-9 w-16 rounded-md border border-hairline px-2 text-sm tabular-nums text-slate-700"
+              />
+            </label>
+          </template>
           <button
             type="button"
             class="inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
@@ -565,6 +635,17 @@ onMounted(async () => {
             <Play v-else class="h-4 w-4" />
             Вся матрица
           </button>
+          <label
+            class="inline-flex h-9 shrink-0 items-center gap-1.5 text-xs text-slate-600"
+            title="После детерминированного прогона запустить LLM-фильтрацию P1, P3 и P9 по выбранному документу"
+          >
+            <input
+              v-model="bulkWithLlm"
+              type="checkbox"
+              class="h-4 w-4 rounded border-slate-300"
+            />
+            + LLM (P1, P3, P9)
+          </label>
           <span class="h-6 w-px shrink-0 bg-hairline" aria-hidden="true"></span>
           <button
             type="button"
@@ -588,8 +669,33 @@ onMounted(async () => {
             XLSX матрицы
           </button>
         </div>
-        <p v-if="progress" class="border-t border-hairline px-3 py-1.5 text-xs text-slate-500">
-          {{ progress }}
+        <div
+          v-if="jobs.matrix.active"
+          class="space-y-1.5 border-t border-hairline px-3 py-2"
+        >
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <LoaderCircle class="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+            <span class="font-medium text-slate-700">{{ jobs.matrix.message }}</span>
+            <span class="tabular-nums text-slate-500">{{ jobs.matrix.percent }}%</span>
+            <span class="tabular-nums text-slate-500">
+              ({{ jobs.matrix.done }}/{{ jobs.matrix.total }})
+            </span>
+          </div>
+          <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              class="h-full rounded-full bg-accent transition-all"
+              :style="{ width: `${jobs.matrix.percent}%` }"
+            />
+          </div>
+          <p v-if="jobs.matrix.detail" class="text-[11px] text-slate-500">
+            {{ jobs.matrix.detail }}
+          </p>
+        </div>
+        <p
+          v-else-if="jobs.matrix.summary"
+          class="border-t border-hairline px-3 py-1.5 text-xs text-slate-500"
+        >
+          {{ jobs.matrix.summary }}
         </p>
       </section>
 
@@ -838,30 +944,73 @@ onMounted(async () => {
               </option>
             </select>
             <div class="ml-auto flex shrink-0 items-center gap-2">
-              <div class="flex overflow-hidden rounded-md border border-hairline text-xs">
-                <button
-                  type="button"
-                  class="h-8 px-2.5"
-                  :class="groupMode === 'words' ? 'bg-accent text-white' : 'text-slate-600 hover:bg-slate-50'"
-                  @click="groupMode = 'words'"
-                >
-                  По словам
-                </button>
-                <button
-                  type="button"
-                  class="h-8 border-l border-hairline px-2.5"
-                  :class="groupMode === 'sentences' ? 'bg-accent text-white' : 'text-slate-600 hover:bg-slate-50'"
-                  @click="groupMode = 'sentences'"
-                >
-                  Все предложения
-                </button>
-              </div>
-              <span class="text-xs tabular-nums text-slate-500">
-                показано {{ hitsWithSegments.length }} из {{ hits.length }}
-              </span>
+              <template v-if="isFreqParam">
+                <input
+                  v-model="freqSearch"
+                  type="search"
+                  placeholder="Поиск по слову…"
+                  class="h-8 w-52 rounded-md border border-hairline px-2 text-xs text-slate-700"
+                  aria-label="Поиск по найденным словам"
+                />
+                <span class="text-xs tabular-nums text-slate-500">
+                  слов: {{ filteredFreqRows.length }} из {{ freqWordRows.length }}
+                </span>
+              </template>
+              <template v-else>
+                <div class="flex overflow-hidden rounded-md border border-hairline text-xs">
+                  <button
+                    type="button"
+                    class="h-8 px-2.5"
+                    :class="groupMode === 'words' ? 'bg-accent text-white' : 'text-slate-600 hover:bg-slate-50'"
+                    @click="groupMode = 'words'"
+                  >
+                    По словам
+                  </button>
+                  <button
+                    type="button"
+                    class="h-8 border-l border-hairline px-2.5"
+                    :class="groupMode === 'sentences' ? 'bg-accent text-white' : 'text-slate-600 hover:bg-slate-50'"
+                    @click="groupMode = 'sentences'"
+                  >
+                    Все предложения
+                  </button>
+                </div>
+                <span class="text-xs tabular-nums text-slate-500">
+                  показано {{ hitsWithSegments.length }} из {{ hits.length }}
+                </span>
+              </template>
             </div>
           </div>
-          <div v-if="groupMode === 'words'" class="divide-y divide-slate-100">
+          <div v-if="isFreqParam" class="overflow-x-auto">
+            <table class="min-w-full divide-y divide-slate-200 text-sm">
+              <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th class="px-3 py-1.5 font-medium">Слово / лемма</th>
+                  <th class="px-3 py-1.5 font-medium">Частота</th>
+                  <th class="px-3 py-1.5 font-medium">Документ</th>
+                  <th class="px-3 py-1.5 font-medium">Страна</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                <tr v-for="row in filteredFreqRows" :key="row.word" class="hover:bg-slate-50">
+                  <td class="px-3 py-1.5 font-medium text-slate-700">{{ row.word }}</td>
+                  <td class="px-3 py-1.5 tabular-nums text-slate-600">
+                    <span class="rounded bg-slate-100 px-1.5 py-0.5 text-xs">
+                      {{ row.frequency }}
+                    </span>
+                  </td>
+                  <td class="px-3 py-1.5 text-xs text-slate-600">{{ selectedDocLabel }}</td>
+                  <td class="px-3 py-1.5 text-xs text-slate-600">{{ selectedDocCountry }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-if="filteredFreqRows.length === 0" class="px-3 py-6 text-sm text-slate-500">
+              {{ freqWordRows.length === 0
+                ? 'Попаданий нет — запустите параметр.'
+                : 'Ничего не найдено по поиску.' }}
+            </p>
+          </div>
+          <div v-else-if="groupMode === 'words'" class="divide-y divide-slate-100">
             <div v-for="group in groupedHits" :key="group.word">
               <button
                 type="button"

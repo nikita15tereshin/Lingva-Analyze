@@ -1,20 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onActivated, onMounted, ref } from 'vue'
 import { Pane, Splitpanes } from 'splitpanes'
 import 'splitpanes/dist/splitpanes.css'
 import { toast } from 'vue-sonner'
 import { Download, LoaderCircle, Save, Search, TriangleAlert } from 'lucide-vue-next'
 import { apiV1 } from '@/api/client'
-import type {
-  CompareJobStartResponse,
-  CompareJobStatus,
-  CompareResponse,
-  SaveCompareResponse,
-  UniqueSampleItem,
-} from '@/api/types'
+import type { SaveCompareResponse, UniqueSampleItem } from '@/api/types'
 import DocumentContextPane from '@/components/DocumentContextPane.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { useDocumentsStore } from '@/stores/documents'
+import { useJobsStore } from '@/stores/jobs'
 import {
   REGION_REVIEW_FLAG,
   divergenceRows,
@@ -44,22 +39,12 @@ interface ActiveFocus {
 }
 
 const docsStore = useDocumentsStore()
+const jobs = useJobsStore()
 
 const docAId = ref<number | null>(null)
 const docBId = ref<number | null>(null)
 const useLlm = ref(false)
 const limit = ref(0)
-const running = ref(false)
-const error = ref('')
-const errorStage = ref('')
-const result = ref<CompareResponse | null>(null)
-const jobProgress = ref<CompareJobStatus | null>(null)
-const jobId = ref('')
-const activeUseLlm = ref(false)
-const elapsedSec = ref(0)
-const stageStartedElapsed = ref(0)
-const cancelRequested = ref(false)
-const cancelling = ref(false)
 const activeTab = ref<'pairs' | 'ortho' | 'regional' | 'divergence' | 'filtered'>('pairs')
 const filterQuery = ref('')
 const relationFilter = ref('')
@@ -69,30 +54,36 @@ const saving = ref(false)
 const downloading = ref(false)
 const activeFocus = ref<ActiveFocus | null>(null)
 
-// --- Асинхронная задача сравнения: polling раз в 800 мс, без WebSocket/SSE ---
-const POLL_INTERVAL_MS = 800
+// --- Фоновая задача сравнения живёт в общем jobs-store: поллинг продолжается
+// при переходе на другие вкладки, статус/результат доступны при возврате ---
 const STUCK_HINT_AFTER_SEC = 30
 const LLM_STAGES = new Set(['discovery', 'grounding', 'verification'])
 
-let pollTimer: number | null = null
-let clockTimer: number | null = null
-
-function clearTimers() {
-  if (pollTimer !== null) {
-    window.clearTimeout(pollTimer)
-    pollTimer = null
-  }
-  if (clockTimer !== null) {
-    window.clearInterval(clockTimer)
-    clockTimer = null
-  }
-}
+const running = computed(() => jobs.compare.active)
+const error = computed(() => jobs.compare.error)
+const errorStage = computed(() => jobs.compare.errorStage)
+const result = computed(() => jobs.compare.result)
+const jobProgress = computed(() => jobs.compare.status)
+const jobId = computed(() => jobs.compare.jobId)
+const activeUseLlm = computed(() => jobs.compare.activeUseLlm)
+const elapsedSec = computed(() => jobs.compare.elapsedSec)
+const stageStartedElapsed = computed(() => jobs.compare.stageStartedElapsed)
+const cancelRequested = computed(() => jobs.compare.cancelRequested)
+const cancelling = computed(() => jobs.compare.cancelling)
 
 onMounted(() => {
   void docsStore.ensureLoaded()
 })
 
-onBeforeUnmount(clearTimers)
+let firstActivation = true
+onActivated(async () => {
+  if (firstActivation) {
+    firstActivation = false
+    return
+  }
+  // В фоне мог загрузиться новый документ — обновляем список, не сбрасывая фильтры.
+  await docsStore.fetchAll()
+})
 
 const jobStageLabel = computed(() => jobProgress.value?.stage_label ?? 'В очереди')
 const jobPercent = computed(() => jobProgress.value?.percent ?? 0)
@@ -149,122 +140,8 @@ function formatElapsed(totalSec: number): string {
   return `${minutes}:${seconds}`
 }
 
-function startClock() {
-  if (clockTimer !== null) window.clearInterval(clockTimer)
-  clockTimer = window.setInterval(() => {
-    elapsedSec.value += 1
-  }, 1000)
-}
-
-function initialJobStatus(resp: CompareJobStartResponse): CompareJobStatus {
-  const now = Date.now() / 1000
-  return {
-    job_id: resp.job_id,
-    status: (resp.status as CompareJobStatus['status']) ?? 'queued',
-    stage: 'init',
-    stage_label: 'В очереди',
-    done: 0,
-    total: 0,
-    percent: 0,
-    retry_attempt: 0,
-    retry_max: 0,
-    retry_wait_sec: 0,
-    retry_reason: '',
-    started_at: now,
-    updated_at: now,
-    elapsed_sec: 0,
-    timeout_sec: resp.timeout_sec,
-    cancel_requested: false,
-    error: null,
-    result: null,
-  }
-}
-
-function applyJobStatus(status: CompareJobStatus) {
-  const previousStage = jobProgress.value?.stage
-  jobProgress.value = status
-  cancelRequested.value = status.cancel_requested
-  if (status.status === 'running' && status.stage !== previousStage) {
-    stageStartedElapsed.value = Math.ceil(status.elapsed_sec)
-  }
-}
-
-function finishJobSuccess(status: CompareJobStatus) {
-  running.value = false
-  clearTimers()
-  const response = status.result
-  if (!response) {
-    error.value = 'Задача завершена без результата'
-    errorStage.value = status.stage_label
-    return
-  }
-  result.value = response
-  activeTab.value = 'pairs'
-  toast.success('Сравнение выполнено')
-}
-
-function finishJobError(status: CompareJobStatus) {
-  running.value = false
-  clearTimers()
-  jobProgress.value = status
-  errorStage.value = status.stage_label || ''
-  error.value = status.error || 'Ошибка сравнения'
-  toast.error(`Ошибка сравнения: ${error.value}`)
-}
-
-function finishJobCancelled() {
-  running.value = false
-  clearTimers()
-  toast.warning('Сравнение отменено')
-}
-
-function schedulePoll(id: string) {
-  pollTimer = window.setTimeout(() => {
-    void pollJob(id)
-  }, POLL_INTERVAL_MS)
-}
-
-async function pollJob(id: string) {
-  pollTimer = null
-  try {
-    const { data } = await apiV1.get<CompareJobStatus>(`/compare/jobs/${id}`)
-    elapsedSec.value = Math.max(elapsedSec.value, Math.ceil(data.elapsed_sec))
-    applyJobStatus(data)
-    if (data.status === 'done') {
-      finishJobSuccess(data)
-      return
-    }
-    if (data.status === 'error') {
-      finishJobError(data)
-      return
-    }
-    if (data.status === 'cancelled') {
-      finishJobCancelled()
-      return
-    }
-  } catch (err) {
-    running.value = false
-    clearTimers()
-    errorStage.value = jobProgress.value?.stage_label ?? ''
-    error.value = apiErrorMessage(err)
-    toast.error(`Ошибка сравнения: ${error.value}`)
-    return
-  }
-  schedulePoll(id)
-}
-
 async function cancelJob() {
-  const id = jobId.value
-  if (!id || cancelRequested.value || cancelling.value) return
-  cancelling.value = true
-  try {
-    await apiV1.post(`/compare/jobs/${id}/cancel`)
-    cancelRequested.value = true
-  } catch (err) {
-    toast.error(`Не удалось отменить: ${apiErrorMessage(err)}`)
-  } finally {
-    cancelling.value = false
-  }
+  await jobs.cancelCompare()
 }
 
 const compare = computed(() => result.value?.compare ?? null)
@@ -460,39 +337,17 @@ async function runCompare() {
     return
   }
   if (running.value) return
-  running.value = true
-  error.value = ''
-  errorStage.value = ''
   confirmRegion.value = false
   filterQuery.value = ''
   relationFilter.value = ''
   activeFocus.value = null
-  result.value = null
-  jobProgress.value = null
-  jobId.value = ''
-  activeUseLlm.value = useLlm.value
-  elapsedSec.value = 0
-  stageStartedElapsed.value = 0
-  cancelRequested.value = false
-  cancelling.value = false
-  clearTimers()
-  try {
-    const { data } = await apiV1.post<CompareJobStartResponse>('/compare/jobs', {
-      doc_a_id: docAId.value,
-      doc_b_id: docBId.value,
-      use_llm: useLlm.value,
-      limit: Number(limit.value) || 0,
-    })
-    jobId.value = data.job_id
-    jobProgress.value = initialJobStatus(data)
-    startClock()
-    schedulePoll(data.job_id)
-  } catch (err) {
-    running.value = false
-    clearTimers()
-    error.value = apiErrorMessage(err)
-    toast.error(`Ошибка сравнения: ${error.value}`)
-  }
+  activeTab.value = 'pairs'
+  await jobs.startCompare({
+    doc_a_id: docAId.value,
+    doc_b_id: docBId.value,
+    use_llm: useLlm.value,
+    limit: Number(limit.value) || 0,
+  })
 }
 
 async function downloadXlsx() {

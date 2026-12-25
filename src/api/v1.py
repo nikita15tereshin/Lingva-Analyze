@@ -676,6 +676,10 @@ class ParameterPayload(BaseModel):
 class RunPayload(BaseModel):
     countries: list[str] | None = None
     document_ids: list[int] | None = None
+    # Переопределения FREQUENCY_RANGE из UI: «Частота от/до», «Мин. букв».
+    min_freq: int | None = None
+    max_freq: int | None = None
+    min_letters: int | None = None
 
 
 def _parameter_dto(param) -> dict:
@@ -756,12 +760,19 @@ async def seed_parameters_v1():
 
 @router.post("/run/{code}")
 async def run_parameter_v1(code: str, payload: RunPayload | None = None):
-    """Прогон параметра матрицы по корпусу (или его части)."""
+    """Прогон параметра матрицы по корпусу (или его части).
+
+    Для FREQUENCY_RANGE payload может переопределить min_freq / max_freq /
+    min_letters (поля «Частота от/до», «Мин. букв» в UI).
+    """
     from src.db.models import QueryParameter
     from src.query import engine as query_engine
 
     countries = None
     document_ids = None
+    min_freq = None
+    max_freq = None
+    min_letters = None
     if payload is not None:
         if payload.countries:
             countries = [
@@ -769,6 +780,9 @@ async def run_parameter_v1(code: str, payload: RunPayload | None = None):
             ]
         if payload.document_ids:
             document_ids = list(payload.document_ids)
+        min_freq = payload.min_freq
+        max_freq = payload.max_freq
+        min_letters = payload.min_letters
     db = SessionLocal()
     try:
         param = db.query(QueryParameter).filter(QueryParameter.code == code).first()
@@ -778,7 +792,10 @@ async def run_parameter_v1(code: str, payload: RunPayload | None = None):
                 f"Параметр {code} не найден. Выполните POST /api/v1/parameters/seed.",
             )
         try:
-            return query_engine.run_parameter(db, param, document_ids, countries)
+            return query_engine.run_parameter(
+                db, param, document_ids, countries,
+                min_freq=min_freq, max_freq=max_freq, min_letters=min_letters,
+            )
         except ValueError as exc:
             raise HTTPException(400, str(exc))
     finally:

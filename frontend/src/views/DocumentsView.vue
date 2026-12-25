@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onActivated, onMounted, reactive, ref } from 'vue'
 import { useDropZone } from '@vueuse/core'
 import { toast } from 'vue-sonner'
 import {
@@ -17,16 +17,28 @@ import {
 import type { DocumentDto } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
 import { useDocumentsStore } from '@/stores/documents'
+import { useJobsStore } from '@/stores/jobs'
 import { useUiStore } from '@/stores/ui'
 import { apiErrorMessage, apiErrorStatus } from '@/lib/errors'
 import { highlightSegments } from '@/lib/highlight'
 
 const docsStore = useDocumentsStore()
+const jobs = useJobsStore()
 const ui = useUiStore()
 const countries = ['DE', 'AT', 'CH']
 
 onMounted(() => {
   void docsStore.ensureLoaded()
+})
+
+let firstActivation = true
+onActivated(async () => {
+  if (firstActivation) {
+    firstActivation = false
+    return
+  }
+  // В фоне мог завершиться upload/индексация — обновляем реестр документов.
+  await docsStore.fetchAll()
 })
 
 const filteredDocs = computed(() => {
@@ -39,14 +51,12 @@ const filteredDocs = computed(() => {
   )
 })
 
-// --- загрузка: drag&drop + выбор файлов
+// --- загрузка: drag&drop + выбор файлов (фоновая задача в jobs-store)
 const dropzoneRef = ref<HTMLElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const uploadCountry = ref('')
 const uploadDocType = ref('')
 const uploadExternalCode = ref('')
-const uploading = ref(false)
-const uploadProgress = ref('')
 
 function pickFiles() {
   fileInputRef.value?.click()
@@ -58,20 +68,6 @@ function onFileInputChange(event: Event) {
   input.value = ''
 }
 
-async function uploadOne(file: File) {
-  const response = await docsStore.uploadDocument(file, {
-    country: uploadCountry.value || undefined,
-    doc_type: uploadDocType.value.trim() || undefined,
-    external_code: uploadExternalCode.value.trim() || undefined,
-  })
-  uploadProgress.value = `Обработка «${file.name}»…`
-  const finalStatus = await docsStore.waitForStatus(response.task_id)
-  if (finalStatus.status.startsWith('ошибка')) {
-    throw new Error(finalStatus.status)
-  }
-  return finalStatus
-}
-
 async function handleFiles(files: File[] | FileList | null) {
   const list = Array.from(files ?? [])
   const allowed = list.filter((file) => /\.(pdf|docx|txt)$/i.test(file.name))
@@ -79,22 +75,15 @@ async function handleFiles(files: File[] | FileList | null) {
     toast.warning('Поддерживаются только PDF, DOCX и TXT — часть файлов пропущена')
   }
   if (allowed.length === 0) return
-  uploading.value = true
-  try {
-    for (const file of allowed) {
-      uploadProgress.value = `Загрузка «${file.name}»…`
-      try {
-        await uploadOne(file)
-        toast.success(`Документ загружен: ${file.name}`)
-      } catch (error) {
-        toast.error(`Ошибка загрузки «${file.name}»: ${apiErrorMessage(error)}`)
-      }
-    }
-  } finally {
-    uploading.value = false
-    uploadProgress.value = ''
-    await docsStore.fetchAll()
+  if (jobs.upload.active) {
+    toast.warning('Загрузка уже идёт — дождитесь завершения')
+    return
   }
+  await jobs.uploadFiles(allowed, {
+    country: uploadCountry.value || undefined,
+    doc_type: uploadDocType.value.trim() || undefined,
+    external_code: uploadExternalCode.value.trim() || undefined,
+  })
 }
 
 const { isOverDropZone } = useDropZone(dropzoneRef, {
@@ -195,6 +184,7 @@ async function runKwic() {
 </script>
 
 <template>
+  <div>
   <div class="space-y-5">
     <PageHeader title="Документы" subtitle="Реестр корпуса: метаданные, индексация, KWIC.">
       <template #actions>
@@ -261,11 +251,11 @@ async function runKwic() {
         <p class="text-sm text-slate-600">Перетащите PDF, DOCX или TXT сюда</p>
         <button
           type="button"
-          class="inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800"
-          :disabled="uploading"
+          class="inline-flex h-9 items-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+          :disabled="jobs.upload.active"
           @click="pickFiles"
         >
-          <LoaderCircle v-if="uploading" class="h-4 w-4 animate-spin" />
+          <LoaderCircle v-if="jobs.upload.active" class="h-4 w-4 animate-spin" />
           <Upload v-else class="h-4 w-4" />
           Выбрать файлы
         </button>
@@ -277,7 +267,47 @@ async function runKwic() {
           class="hidden"
           @change="onFileInputChange"
         />
-        <p v-if="uploadProgress" class="text-xs text-slate-500">{{ uploadProgress }}</p>
+        <div
+          v-if="jobs.upload.active || jobs.upload.finished"
+          class="mt-2 w-full max-w-md space-y-1.5"
+        >
+          <div
+            v-if="jobs.upload.active"
+            class="flex items-center gap-2 text-xs text-slate-600"
+          >
+            <LoaderCircle class="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+            <span class="truncate">{{ jobs.upload.stage || 'Загрузка…' }}</span>
+            <span class="ml-auto shrink-0 tabular-nums text-slate-500">
+              {{ jobs.upload.percent }}%
+            </span>
+          </div>
+          <div
+            v-if="jobs.upload.active"
+            class="h-1.5 w-full overflow-hidden rounded-full bg-slate-100"
+          >
+            <div
+              class="h-full rounded-full bg-accent transition-all"
+              :style="{ width: `${jobs.upload.percent}%` }"
+            />
+          </div>
+          <p
+            v-if="jobs.upload.active && jobs.upload.total > 1"
+            class="text-[11px] tabular-nums text-slate-500"
+          >
+            Файл {{ Math.min(jobs.upload.completed + 1, jobs.upload.total) }} из {{ jobs.upload.total }}
+          </p>
+          <p v-if="jobs.upload.finished && jobs.upload.summary" class="text-xs text-slate-500">
+            {{ jobs.upload.summary }}
+          </p>
+          <ul
+            v-if="jobs.upload.errors.length"
+            class="space-y-0.5 text-left text-xs text-rose-700"
+          >
+            <li v-for="(err, idx) in jobs.upload.errors" :key="idx" class="wrap-anywhere">
+              {{ err }}
+            </li>
+          </ul>
+        </div>
       </div>
     </section>
 
@@ -521,5 +551,6 @@ async function runKwic() {
         </div>
       </div>
     </div>
+  </div>
   </div>
 </template>

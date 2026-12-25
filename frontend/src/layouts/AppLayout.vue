@@ -8,14 +8,17 @@ import {
   Columns2,
   FileText,
   LayoutDashboard,
+  LoaderCircle,
   Search,
   Settings,
   Table2,
   Upload,
 } from 'lucide-vue-next'
+import { useJobsStore } from '@/stores/jobs'
 import { useUiStore } from '@/stores/ui'
 
 const ui = useUiStore()
+const jobs = useJobsStore()
 const router = useRouter()
 
 const search = computed({
@@ -58,6 +61,13 @@ function goUpload() {
         >
           <FileText class="h-4 w-4" />
           Документы
+          <span
+            v-if="jobs.tabActivity.documents"
+            class="ml-auto inline-flex items-center"
+            title="Идёт загрузка / индексация документа"
+          >
+            <LoaderCircle class="h-3.5 w-3.5 animate-spin text-accent" />
+          </span>
         </RouterLink>
         <RouterLink
           to="/compare"
@@ -66,6 +76,13 @@ function goUpload() {
         >
           <Columns2 class="h-4 w-4" />
           Сравнение
+          <span
+            v-if="jobs.tabActivity.compare"
+            class="ml-auto inline-flex items-center"
+            title="Идёт сравнение документов"
+          >
+            <LoaderCircle class="h-3.5 w-3.5 animate-spin text-accent" />
+          </span>
         </RouterLink>
         <RouterLink
           to="/matrix"
@@ -74,6 +91,13 @@ function goUpload() {
         >
           <Table2 class="h-4 w-4" />
           Матрица P1–P9
+          <span
+            v-if="jobs.tabActivity.matrix"
+            class="ml-auto inline-flex items-center"
+            title="Идёт прогон матрицы"
+          >
+            <LoaderCircle class="h-3.5 w-3.5 animate-spin text-accent" />
+          </span>
         </RouterLink>
         <RouterLink
           to="/dictionaries"
@@ -115,7 +139,12 @@ function goUpload() {
         </button>
       </header>
       <main class="min-w-0 flex-1 p-6">
-        <RouterView />
+        <!-- KeepAlive: вкладки не размонтируются, фильтры/таблицы/выбор документа живут между переходами -->
+        <RouterView v-slot="{ Component }">
+          <KeepAlive>
+            <component :is="Component" />
+          </KeepAlive>
+        </RouterView>
       </main>
     </div>
 

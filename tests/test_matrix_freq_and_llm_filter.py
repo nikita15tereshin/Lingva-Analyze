@@ -255,12 +255,15 @@ def test_p3_llm_filter_keeps_epistemic_only(db):
         return _llm_answer_from_prompt(prompt, lambda line: "kann" in line)
 
     stats = lf.run_llm_filter(db, "P3", llm_call=fake_llm)
-    assert stats["total"] == 3  # kann + wohl + muss
-    assert stats["kept"] == 2
-    assert stats["rejected"] == 1
+    assert stats["total"] == 3        # kann + wohl + muss
+    assert stats["checked"] == 2      # в LLM ушли только модальные: kann, muss
+    assert stats["kept"] == 1         # остался только эпистемический kann
+    assert stats["rejected"] == 1     # деонтический muss отсеян
+    assert stats["remaining"] == 2
     forms = [c["word_form"] for c in qe.hits_with_context(db, "P3")]
     assert "muss" not in forms
     assert "kann" in forms
+    assert "wohl" in forms            # не-модальный маркер не отсеивается
     assert lf.LLM_FILTER_MODES["P3"] == "possibility"
 
 
@@ -319,6 +322,74 @@ def test_llm_filter_unsupported_parameter(db):
         lf.run_llm_filter(db, "P5-P6", llm_call=lambda _prompt: "")
 
 
+# --- 7b. Страховка P1/P3: не-модальные маркеры не уходят в LLM и не отсеиваются
+
+def test_p1_non_modal_markers_not_sent_to_llm_and_not_rejected(db):
+    seed_defaults(db)
+    doc = create_document(db, "de.txt", country="DE", external_code="DE-N1")
+    save_nlp_data_to_db(db, doc.id, _fake_nlp([
+        [("Die", "die", "DET"), ("Prüfung", "Prüfung", "NOUN"),
+         ("ist", "sein", "AUX"), ("erforderlich", "erforderlich", "ADJ")],
+        [("Sie", "sie", "PRON"), ("muss", "müssen", "VERB"),
+         ("kommen", "kommen", "VERB")],
+    ]))
+    p1 = _param(db, "P1")
+    qe.run_parameter(db, p1)
+    before = {c["word_form"] for c in qe.hits_with_context(db, "P1")}
+    assert before == {"erforderlich", "muss"}
+
+    prompts: list[str] = []
+
+    def fake_llm(prompt: str) -> str:
+        prompts.append(prompt)
+        # Модель отсеивает всё, что ей прислали.
+        return _llm_answer_from_prompt(prompt, lambda _line: False)
+
+    stats = lf.run_llm_filter(db, "P1", llm_call=fake_llm)
+    assert stats["checked"] == 1            # в LLM ушёл только модальный muss
+    assert stats["rejected"] == 1
+    assert len(prompts) == 1
+    prompt_items = [line for line in prompts[0].splitlines() if line.startswith("N=")]
+    assert len(prompt_items) == 1
+    assert "erforderlich" not in "\n".join(prompt_items)
+    after = {c["word_form"] for c in qe.hits_with_context(db, "P1")}
+    assert after == {"erforderlich"}        # не-модальный маркер остался
+    assert lf.filter_state(db, "P1")["total"] == 2
+    assert lf.filter_state(db, "P1")["remaining"] == 1
+
+
+def test_p3_non_modal_markers_not_sent_to_llm_and_not_rejected(db):
+    seed_defaults(db)
+    doc = create_document(db, "de.txt", country="DE", external_code="DE-N3")
+    save_nlp_data_to_db(db, doc.id, _fake_nlp([
+        [("Das", "der", "PRON"), ("ist", "sein", "AUX"),
+         ("wahrscheinlich", "wahrscheinlich", "ADV")],
+        [("Er", "er", "PRON"), ("kann", "können", "VERB"), ("lesen", "lesen", "VERB")],
+    ]))
+    p3 = _param(db, "P3")
+    qe.run_parameter(db, p3)
+
+    prompts: list[str] = []
+
+    def fake_llm(prompt: str) -> str:
+        prompts.append(prompt)
+        return _llm_answer_from_prompt(prompt, lambda _line: False)
+
+    stats = lf.run_llm_filter(db, "P3", llm_call=fake_llm)
+    assert stats["checked"] == 1            # в LLM ушёл только модальный kann
+    assert stats["rejected"] == 1
+    prompt_items = [line for line in prompts[0].splitlines() if line.startswith("N=")]
+    assert len(prompt_items) == 1
+    assert "wahrscheinlich" not in "\n".join(prompt_items)
+    after = {c["word_form"] for c in qe.hits_with_context(db, "P3")}
+    assert after == {"wahrscheinlich"}      # не-модальный маркер остался
+
+    # Сброс возвращает отсеянный модальный хит.
+    assert lf.reset_llm_filter(db, "P3")["restored"] == 1
+    assert {c["word_form"] for c in qe.hits_with_context(db, "P3")} == {
+        "wahrscheinlich", "kann"}
+
+
 # --- 8. Ключ группировки «По словам» ----------------------------------------
 
 def test_hit_group_key():
@@ -371,4 +442,84 @@ def test_v1_statistics_document_filter_and_llm_state(monkeypatch):
     other = client.get("/api/v1/statistics/P1", params={"document_id": doc_at.id}).json()
     assert other["hits"] == []
     assert client.post("/api/v1/llm-filter/P5-P6").status_code == 400
+    db.close()
+
+
+# --- 10. FREQ: кастомные min_freq / max_freq / min_letters через API ---------
+
+def test_v1_run_freq_custom_range(monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.pool import StaticPool
+
+    from src.api import main as api_main
+    from src.api import v1 as api_v1
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine)
+    monkeypatch.setattr(api_v1, "SessionLocal", Session)
+    db = Session()
+    doc = create_document(db, "de.txt", country="DE", external_code="DE-FQ")
+    save_nlp_data_to_db(db, doc.id, _fake_nlp([
+        # Haus — 3 раза, Bahnhof — 2 раза, Hof — 2 раза (3 буквы), Wien — 1 раз.
+        [("Haus", "Haus", "NOUN"), ("Haus", "Haus", "NOUN"), ("Haus", "Haus", "NOUN")],
+        [("Bahnhof", "Bahnhof", "NOUN"), ("Bahnhof", "Bahnhof", "NOUN")],
+        [("Hof", "Hof", "NOUN"), ("Hof", "Hof", "NOUN")],
+        [("Wien", "Wien", "PROPN")],
+    ]))
+
+    client = TestClient(api_main.app)
+    assert client.post("/api/v1/parameters/seed").status_code == 200
+
+    # Диапазон 2..3, минимум 5 букв: остаётся только Bahnhof (7 букв).
+    resp = client.post("/api/v1/run/FREQ-1-5", json={
+        "document_ids": [doc.id],
+        "min_freq": 2,
+        "max_freq": 3,
+        "min_letters": 5,
+    })
+    assert resp.status_code == 200
+    assert resp.json()["hits"] == 1
+    stats = client.get(
+        "/api/v1/statistics/FREQ-1-5", params={"document_id": doc.id},
+    ).json()
+    markers = [row["marker"] for row in stats["by_marker"]]
+    assert markers == ["Bahnhof x 2"]
+    # LEFT OUTER JOIN: попадания FREQ видны в hits, частота разобрана в frequency.
+    assert len(stats["hits"]) == 1
+    freq_hit = stats["hits"][0]
+    assert freq_hit["word"] == "Bahnhof"
+    assert freq_hit["frequency"] == 2
+    assert freq_hit["sentence"] == ""
+
+    # Тот же диапазон, минимум 4 буквы: Bahnhof + Haus; Hof (3 буквы) отсеян.
+    resp = client.post("/api/v1/run/FREQ-1-5", json={
+        "document_ids": [doc.id],
+        "min_freq": 2,
+        "max_freq": 3,
+        "min_letters": 4,
+    })
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["hits"] == 2
+    markers = {
+        row["marker"]
+        for row in client.get(
+            "/api/v1/statistics/FREQ-1-5", params={"document_id": doc.id},
+        ).json()["by_marker"]
+    }
+    assert markers == {"Bahnhof x 2", "Haus x 3"}
+
+    # Дефолты параметра (1..5, > 3 букв) без переопределений: Bahnhof, Haus, Wien.
+    resp = client.post("/api/v1/run/FREQ-1-5", json={"document_ids": [doc.id]})
+    assert resp.json()["hits"] == 3
+
+    # Некорректный диапазон -> 400.
+    assert client.post("/api/v1/run/FREQ-1-5", json={
+        "document_ids": [doc.id], "min_freq": 5, "max_freq": 2,
+    }).status_code == 400
     db.close()

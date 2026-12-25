@@ -280,7 +280,17 @@ export interface HitContextDto {
   word_form: string | null
   /** Ключ группировки «По словам» (слово/лемма, вычисляется бэкендом). */
   word?: string | null
+  /** Частота для FREQUENCY_RANGE (из маркера «лемма x N»). */
+  frequency?: number | null
   resolution: string | null
+}
+
+export interface RunPayload {
+  countries?: string[]
+  document_ids?: number[]
+  min_freq?: number | null
+  max_freq?: number | null
+  min_letters?: number | null
 }
 
 export interface LlmFilterState {
