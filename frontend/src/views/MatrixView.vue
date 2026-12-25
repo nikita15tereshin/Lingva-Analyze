@@ -1,12 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { toast } from 'vue-sonner'
-import { LoaderCircle, Play, RefreshCw, TriangleAlert } from 'lucide-vue-next'
+import {
+  ChevronDown,
+  ChevronRight,
+  LoaderCircle,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  TriangleAlert,
+} from 'lucide-vue-next'
 import { apiV1 } from '@/api/client'
 import type {
   DisambiguateStats,
   HitContextDto,
+  LlmFilterResult,
   ParameterDto,
   ParameterPayload,
   ParameterStatisticsDto,
@@ -14,6 +24,7 @@ import type {
   RunResultDto,
 } from '@/api/types'
 import PageHeader from '@/components/PageHeader.vue'
+import { useDocumentsStore } from '@/stores/documents'
 import { useReferenceStore } from '@/stores/reference'
 import { apiErrorMessage, apiErrorStatus } from '@/lib/errors'
 import { highlightSegments } from '@/lib/highlight'
@@ -21,8 +32,34 @@ import { downloadBlob } from '@/lib/download'
 
 const CUSTOM_QUERY_TYPES = ['LEMMA_SET', 'LEMMA_AND', 'WORD_REGEX', 'TEXT_REGEX']
 
+const LLM_FILTER_HINTS: Record<string, string> = {
+  deontic:
+    'P1: LLM оставляет только предложения с долженствованием / предписанием (deontische Modalität).',
+  possibility:
+    'P3: LLM оставляет только предложения с возможностью / вероятностью (эпистемическая модальность).',
+  feminine:
+    'P9: LLM отделяет реальные феминитивы (-in/-innen) от Berlin, Medizin, Termin и подобных.',
+}
+
+type HitWithSegments = HitContextDto & {
+  segments: ReturnType<typeof highlightSegments>
+}
+
+interface HitGroup {
+  word: string
+  count: number
+  items: HitWithSegments[]
+}
+
 const referenceStore = useReferenceStore()
 const { parameters: params } = storeToRefs(referenceStore)
+const documentsStore = useDocumentsStore()
+const {
+  items: documents,
+  loaded: documentsLoaded,
+  loading: documentsLoading,
+} = storeToRefs(documentsStore)
+const selectedDocId = ref<number | null>(null)
 const selectedCode = ref('')
 const stats = ref<ParameterStatisticsDto | null>(null)
 const pending = ref<PendingResponse | null>(null)
@@ -30,7 +67,10 @@ const loading = ref(false)
 const running = ref(false)
 const runningAll = ref(false)
 const disambiguating = ref(false)
+const filtering = ref(false)
 const progress = ref('')
+const groupMode = ref<'words' | 'sentences'>('words')
+const expandedGroups = ref<Set<string>>(new Set())
 
 const filterCountry = ref('')
 const filterDocument = ref('')
@@ -80,12 +120,36 @@ const filteredHits = computed(() =>
   }),
 )
 
-const hitsWithSegments = computed(() =>
+const hitsWithSegments = computed<HitWithSegments[]>(() =>
   filteredHits.value.map((hit) => ({
     ...hit,
     segments: highlightSegments(hit.sentence, [hit.word_form, hit.marker]),
   })),
 )
+
+const hasDocument = computed(() => selectedDocId.value !== null)
+const llmFilter = computed(() => stats.value?.llm_filter ?? null)
+const llmFilterHint = computed(() => {
+  const mode = llmFilter.value?.mode ?? ''
+  return LLM_FILTER_HINTS[mode] ?? ''
+})
+
+const groupedHits = computed<HitGroup[]>(() => {
+  const groups = new Map<string, HitGroup>()
+  for (const hit of hitsWithSegments.value) {
+    const word = (hit.word || hit.word_form || hit.marker || '—').trim() || '—'
+    let group = groups.get(word)
+    if (!group) {
+      group = { word, count: 0, items: [] }
+      groups.set(word, group)
+    }
+    group.count += 1
+    group.items.push(hit)
+  }
+  return Array.from(groups.values()).sort(
+    (a, b) => b.count - a.count || a.word.localeCompare(b.word),
+  )
+})
 
 const pendingWithSegments = computed(() =>
   (pending.value?.items ?? []).map((item) => ({
@@ -105,6 +169,47 @@ function resetFilters() {
   filterResolution.value = ''
 }
 
+function resetGroups() {
+  expandedGroups.value = new Set()
+}
+
+function isGroupOpen(word: string) {
+  return expandedGroups.value.has(word)
+}
+
+function toggleGroup(word: string) {
+  const next = new Set(expandedGroups.value)
+  if (next.has(word)) next.delete(word)
+  else next.add(word)
+  expandedGroups.value = next
+}
+
+function documentParams() {
+  return selectedDocId.value !== null ? { document_id: selectedDocId.value } : {}
+}
+
+function runPayload() {
+  return selectedDocId.value !== null ? { document_ids: [selectedDocId.value] } : undefined
+}
+
+function syncSelectedDocument() {
+  if (documents.value.length === 0) {
+    selectedDocId.value = null
+    return
+  }
+  if (
+    selectedDocId.value === null ||
+    !documents.value.some((doc) => doc.id === selectedDocId.value)
+  ) {
+    selectedDocId.value = documents.value[0].id
+  }
+}
+
+async function loadDocuments(force = false) {
+  await documentsStore.ensureLoaded(force)
+  syncSelectedDocument()
+}
+
 function syncSelectedCode() {
   if (!selectedCode.value || !params.value.some((param) => param.code === selectedCode.value)) {
     selectedCode.value = params.value[0]?.code ?? ''
@@ -118,6 +223,7 @@ async function loadParameters(force = false) {
 
 async function refreshAll() {
   try {
+    await loadDocuments(true)
     await loadParameters(true)
     await loadStats()
   } catch (error) {
@@ -133,6 +239,7 @@ async function loadPending() {
   try {
     const { data } = await apiV1.get<PendingResponse>(
       `/pending/${encodeURIComponent(selectedCode.value)}`,
+      { params: documentParams() },
     )
     pending.value = data
   } catch (error) {
@@ -142,7 +249,7 @@ async function loadPending() {
 }
 
 async function loadStats() {
-  if (!selectedCode.value) {
+  if (!selectedCode.value || !hasDocument.value) {
     stats.value = null
     pending.value = null
     return
@@ -151,6 +258,7 @@ async function loadStats() {
   try {
     const { data } = await apiV1.get<ParameterStatisticsDto>(
       `/statistics/${encodeURIComponent(selectedCode.value)}`,
+      { params: documentParams() },
     )
     stats.value = data
     await loadPending()
@@ -164,6 +272,7 @@ async function loadStats() {
 
 async function onSelectParam() {
   resetFilters()
+  resetGroups()
   await loadStats()
 }
 
@@ -179,14 +288,16 @@ async function seedDefaults() {
 }
 
 async function runSelected() {
-  if (!selectedCode.value) return
+  if (!selectedCode.value || !hasDocument.value) return
   running.value = true
   try {
     const { data } = await apiV1.post<RunResultDto>(
       `/run/${encodeURIComponent(selectedCode.value)}`,
+      runPayload(),
     )
     toast.success(`${data.parameter}: документов ${data.documents}, попаданий ${data.hits}`)
     resetFilters()
+    resetGroups()
     await loadStats()
   } catch (error) {
     toast.error(`Ошибка прогона: ${apiErrorMessage(error)}`)
@@ -200,6 +311,10 @@ async function runAll() {
     toast.warning('Нет параметров для прогона')
     return
   }
+  if (!hasDocument.value) {
+    toast.warning('Выберите документ для прогона матрицы')
+    return
+  }
   runningAll.value = true
   let done = 0
   const errors: string[] = []
@@ -207,7 +322,10 @@ async function runAll() {
     for (const param of params.value) {
       progress.value = `Прогон ${param.code} (${done + 1}/${params.value.length})…`
       try {
-        await apiV1.post<RunResultDto>(`/run/${encodeURIComponent(param.code)}`)
+        await apiV1.post<RunResultDto>(
+          `/run/${encodeURIComponent(param.code)}`,
+          runPayload(),
+        )
       } catch (error) {
         errors.push(`${param.code}: ${apiErrorMessage(error)}`)
       }
@@ -241,6 +359,45 @@ async function disambiguate() {
     toast.error(`Ошибка LLM-разбора: ${apiErrorMessage(error)}`)
   } finally {
     disambiguating.value = false
+  }
+}
+
+async function runLlmFilter() {
+  if (!selectedCode.value) return
+  filtering.value = true
+  try {
+    const { data } = await apiV1.post<LlmFilterResult>(
+      `/llm-filter/${encodeURIComponent(selectedCode.value)}`,
+      { document_id: selectedDocId.value, batch_size: null },
+    )
+    const parts = [`осталось ${data.remaining} из ${data.total}`]
+    if (data.words !== undefined) parts.push(`уникальных слов: ${data.words}`)
+    if (data.failed_batches) parts.push(`сбоев батчей: ${data.failed_batches}`)
+    toast.success(`LLM-фильтр ${data.parameter}: ${parts.join(', ')}`)
+    resetGroups()
+    await loadStats()
+  } catch (error) {
+    toast.error(`Ошибка LLM-фильтра: ${apiErrorMessage(error)}`)
+  } finally {
+    filtering.value = false
+  }
+}
+
+async function resetLlmFilter() {
+  if (!selectedCode.value) return
+  filtering.value = true
+  try {
+    const { data } = await apiV1.delete<LlmFilterResult>(
+      `/llm-filter/${encodeURIComponent(selectedCode.value)}`,
+      { params: documentParams() },
+    )
+    toast.success(`Фильтр сброшен: возвращено ${data.restored ?? 0} попаданий`)
+    resetGroups()
+    await loadStats()
+  } catch (error) {
+    toast.error(`Не удалось сбросить фильтр: ${apiErrorMessage(error)}`)
+  } finally {
+    filtering.value = false
   }
 }
 
@@ -314,8 +471,16 @@ function downloadWorkbook() {
   void downloadFile('/export/workbook.xlsx', 'matrix_workbook.xlsx', 'XLSX всей матрицы')
 }
 
+watch(selectedDocId, async (value, previous) => {
+  if (value === previous) return
+  resetFilters()
+  resetGroups()
+  await loadStats()
+})
+
 onMounted(async () => {
   try {
+    await loadDocuments()
     await loadParameters()
     await loadStats()
   } catch (error) {
@@ -358,6 +523,19 @@ onMounted(async () => {
       <section class="rounded-xl border border-hairline bg-white">
         <div class="flex flex-nowrap items-center gap-2 overflow-x-auto px-3 py-2.5">
           <select
+            v-model="selectedDocId"
+            class="h-9 max-w-[320px] shrink-0 rounded-md border border-hairline bg-white px-2 text-sm text-slate-700 disabled:opacity-50"
+            aria-label="Документ"
+            :disabled="documents.length === 0"
+          >
+            <option v-if="documents.length === 0" :value="null">
+              {{ documentsLoading ? 'Загрузка документов…' : 'Нет загруженных документов' }}
+            </option>
+            <option v-for="doc in documents" :key="doc.id" :value="doc.id">
+              {{ doc.filename }} · {{ doc.country || '—' }}
+            </option>
+          </select>
+          <select
             v-model="selectedCode"
             class="h-9 min-w-[260px] flex-1 rounded-md border border-hairline bg-white px-2 text-sm text-slate-700"
             aria-label="Параметр матрицы"
@@ -370,7 +548,7 @@ onMounted(async () => {
           <button
             type="button"
             class="inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
-            :disabled="running"
+            :disabled="running || !hasDocument"
             @click="runSelected"
           >
             <LoaderCircle v-if="running" class="h-4 w-4 animate-spin" />
@@ -380,7 +558,7 @@ onMounted(async () => {
           <button
             type="button"
             class="inline-flex h-9 shrink-0 items-center gap-2 rounded-md border border-hairline px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            :disabled="runningAll"
+            :disabled="runningAll || !hasDocument"
             @click="runAll"
           >
             <LoaderCircle v-if="runningAll" class="h-4 w-4 animate-spin" />
@@ -413,6 +591,14 @@ onMounted(async () => {
         <p v-if="progress" class="border-t border-hairline px-3 py-1.5 text-xs text-slate-500">
           {{ progress }}
         </p>
+      </section>
+
+      <section
+        v-if="documentsLoaded && documents.length === 0"
+        class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+      >
+        В БД нет загруженных документов. Загрузите документ во вкладке «Документы»,
+        затем вернитесь на «Матрицу» — расчёт идёт по выбранному документу.
       </section>
 
       <section class="rounded-xl border border-hairline bg-white p-4">
@@ -564,6 +750,51 @@ onMounted(async () => {
           </p>
         </section>
 
+        <section
+          v-if="llmFilter?.supported"
+          class="rounded-xl border border-sky-200 bg-sky-50 p-4"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="flex flex-wrap items-center gap-2 text-sm font-semibold text-sky-900">
+              <Sparkles class="h-4 w-4" />
+              LLM-проверка употребления
+              <span class="rounded border border-sky-300 bg-white px-1.5 py-0.5 text-[11px] font-normal tabular-nums">
+                осталось {{ llmFilter.remaining }} из {{ llmFilter.total }}
+              </span>
+              <span
+                v-if="llmFilter.rejected > 0"
+                class="rounded border border-sky-300 bg-white px-1.5 py-0.5 text-[11px] font-normal tabular-nums"
+              >
+                отсеяно {{ llmFilter.rejected }}
+              </span>
+            </h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                class="inline-flex h-8 items-center gap-2 rounded-md border border-sky-300 bg-white px-3 text-xs font-medium text-sky-900 hover:bg-sky-100 disabled:opacity-50"
+                :disabled="filtering || llmFilter.total === 0"
+                @click="runLlmFilter"
+              >
+                <LoaderCircle v-if="filtering" class="h-4 w-4 animate-spin" />
+                <Sparkles v-else class="h-4 w-4" />
+                Проверить через LLM
+              </button>
+              <button
+                v-if="llmFilter.active"
+                type="button"
+                class="inline-flex h-8 items-center gap-2 rounded-md border border-sky-300 bg-white px-3 text-xs font-medium text-sky-900 hover:bg-sky-100 disabled:opacity-50"
+                :disabled="filtering"
+                @click="resetLlmFilter"
+              >
+                <LoaderCircle v-if="filtering" class="h-4 w-4 animate-spin" />
+                <RotateCcw v-else class="h-4 w-4" />
+                Сбросить фильтр
+              </button>
+            </div>
+          </div>
+          <p v-if="llmFilterHint" class="mt-2 text-xs text-sky-900">{{ llmFilterHint }}</p>
+        </section>
+
         <section class="rounded-xl border border-hairline bg-white">
           <div class="flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-hairline px-3 py-2">
             <select
@@ -606,11 +837,81 @@ onMounted(async () => {
                 {{ facet.value }} ({{ facet.count }})
               </option>
             </select>
-            <span class="ml-auto shrink-0 text-xs tabular-nums text-slate-500">
-              показано {{ hitsWithSegments.length }} из {{ hits.length }}
-            </span>
+            <div class="ml-auto flex shrink-0 items-center gap-2">
+              <div class="flex overflow-hidden rounded-md border border-hairline text-xs">
+                <button
+                  type="button"
+                  class="h-8 px-2.5"
+                  :class="groupMode === 'words' ? 'bg-accent text-white' : 'text-slate-600 hover:bg-slate-50'"
+                  @click="groupMode = 'words'"
+                >
+                  По словам
+                </button>
+                <button
+                  type="button"
+                  class="h-8 border-l border-hairline px-2.5"
+                  :class="groupMode === 'sentences' ? 'bg-accent text-white' : 'text-slate-600 hover:bg-slate-50'"
+                  @click="groupMode = 'sentences'"
+                >
+                  Все предложения
+                </button>
+              </div>
+              <span class="text-xs tabular-nums text-slate-500">
+                показано {{ hitsWithSegments.length }} из {{ hits.length }}
+              </span>
+            </div>
           </div>
-          <div class="overflow-x-auto">
+          <div v-if="groupMode === 'words'" class="divide-y divide-slate-100">
+            <div v-for="group in groupedHits" :key="group.word">
+              <button
+                type="button"
+                class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-slate-50"
+                :aria-expanded="isGroupOpen(group.word)"
+                @click="toggleGroup(group.word)"
+              >
+                <ChevronDown
+                  v-if="isGroupOpen(group.word)"
+                  class="h-4 w-4 shrink-0 text-slate-400"
+                />
+                <ChevronRight v-else class="h-4 w-4 shrink-0 text-slate-400" />
+                <span class="font-medium text-slate-700">{{ group.word }}</span>
+                <span class="rounded bg-slate-100 px-1.5 py-0.5 text-xs tabular-nums text-slate-600">
+                  {{ group.count }}
+                </span>
+              </button>
+              <div
+                v-if="isGroupOpen(group.word)"
+                class="space-y-2 border-t border-slate-100 bg-slate-50/60 px-3 py-2"
+              >
+                <div
+                  v-for="(item, idx) in group.items"
+                  :key="idx"
+                  class="rounded-md border border-hairline bg-white p-2 text-xs text-slate-700"
+                >
+                  <p class="wrap-anywhere leading-relaxed">
+                    <span
+                      v-for="(seg, sIdx) in item.segments"
+                      :key="sIdx"
+                      :class="seg.highlight ? 'rounded bg-amber-200 px-0.5 text-slate-900' : ''"
+                    >{{ seg.text }}</span>
+                  </p>
+                  <p class="mt-1 flex flex-wrap gap-x-2 text-slate-500">
+                    <span>{{ item.document }}</span>
+                    <span>{{ item.country || '—' }}</span>
+                    <span v-if="item.page !== null && item.page !== undefined" class="tabular-nums">
+                      стр. {{ item.page }}
+                    </span>
+                    <span v-if="item.marker">{{ item.marker }}</span>
+                    <span v-if="item.word_form">· {{ item.word_form }}</span>
+                  </p>
+                </div>
+              </div>
+            </div>
+            <p v-if="groupedHits.length === 0" class="px-3 py-6 text-sm text-slate-500">
+              Попаданий нет.
+            </p>
+          </div>
+          <div v-else class="overflow-x-auto">
             <table class="min-w-full divide-y divide-slate-200 text-sm">
               <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
                 <tr>

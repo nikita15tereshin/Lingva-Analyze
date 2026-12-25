@@ -798,30 +798,85 @@ async def statistics_all_v1():
 
 
 @router.get("/statistics/{code}")
-async def statistics_parameter_v1(code: str, hits_limit: int = 200):
-    """Статистика параметра + контексты попаданий для подсветки."""
+async def statistics_parameter_v1(
+    code: str,
+    hits_limit: int = 200,
+    document_id: int | None = None,
+):
+    """Статистика параметра + контексты попаданий для подсветки.
+
+    document_id сужает расчёт до выбранного документа вкладки «Матрица»;
+    llm_filter — состояние LLM-фильтрации (поддерживается для P1, P3, P9).
+    """
+    from src.analysis.llm_filter import filter_state
     from src.query import engine as query_engine
 
     db = SessionLocal()
     try:
         return {
-            "by_country": query_engine.statistics_by_country(db, code),
-            "by_marker": query_engine.statistics_by_marker(db, code),
-            "resolution": query_engine.resolution_stats(db, code),
-            "hits": query_engine.hits_with_context(db, code, limit=hits_limit),
+            "by_country": query_engine.statistics_by_country(
+                db, code, document_id=document_id),
+            "by_marker": query_engine.statistics_by_marker(
+                db, code, document_id=document_id),
+            "resolution": query_engine.resolution_stats(
+                db, code, document_id=document_id),
+            "hits": query_engine.hits_with_context(
+                db, code, limit=hits_limit, document_id=document_id),
+            "llm_filter": filter_state(db, code, document_id=document_id),
         }
     finally:
         db.close()
 
 
+# ------------------------------------------------------------------ LLM-фильтр попаданий (P1/P3/P9)
+
+class LLMFilterPayload(BaseModel):
+    document_id: int | None = None
+    batch_size: int | None = None
+
+
+@router.post("/llm-filter/{code}")
+async def llm_filter_v1(code: str, payload: LLMFilterPayload | None = None):
+    """LLM-фильтрация попаданий параметра: P1 (долженствование), P3 (модальность), P9 (феминитивы)."""
+    from src.analysis.llm_filter import run_llm_filter
+
+    document_id = payload.document_id if payload else None
+    batch_size = payload.batch_size if payload else None
+    db = SessionLocal()
+    try:
+        try:
+            return run_llm_filter(
+                db, code, document_id=document_id, batch_size=batch_size,
+            )
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(400, str(exc))
+    finally:
+        db.close()
+
+
+@router.delete("/llm-filter/{code}")
+async def llm_filter_reset_v1(code: str, document_id: int | None = None):
+    """Сброс LLM-фильтра параметра: отсеянные попадания возвращаются в выдачу."""
+    from src.analysis.llm_filter import reset_llm_filter
+
+    db = SessionLocal()
+    try:
+        try:
+            return reset_llm_filter(db, code, document_id=document_id)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+    finally:
+        db.close()
+
+
 @router.get("/pending/{code}")
-async def pending_v1(code: str):
+async def pending_v1(code: str, document_id: int | None = None):
     """P7: спорные вхождения (llm_pending), требующие LLM-разбора."""
     from src.analysis.semantic import pending_hits
 
     db = SessionLocal()
     try:
-        rows = pending_hits(db, code)
+        rows = pending_hits(db, code, document_id=document_id)
         return {"total": len(rows), "items": rows[:200]}
     finally:
         db.close()

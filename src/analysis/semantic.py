@@ -253,18 +253,23 @@ def run_semantic_shift(db: Session, param: QueryParameter, doc_ids: list[int]) -
     return created
 
 
-def pending_hits(db: Session, parameter_code: str) -> list[dict]:
-    """Спорные вхождения, требующие LLM-разбора."""
-    rows = (
+def pending_hits(db: Session, parameter_code: str,
+                 document_id: int | None = None) -> list[dict]:
+    """Спорные вхождения, требующие LLM-разбора.
+
+    document_id сужает выборку до выбранного документа вкладки «Матрица».
+    """
+    q = (
         db.query(Hit, Sentence.text, Document.country)
         .join(Sentence, Hit.sentence_id == Sentence.id)
         .join(Document, Hit.document_id == Document.id)
         .join(QueryParameter, Hit.parameter_id == QueryParameter.id)
         .filter(QueryParameter.code == parameter_code,
                 Hit.resolution == "llm_pending")
-        .order_by(Hit.id)
-        .all()
     )
+    if document_id is not None:
+        q = q.filter(Hit.document_id == document_id)
+    rows = q.order_by(Hit.id).all()
     return [
         {"hit_id": hit.id, "sentence": text, "document_country": country,
          "word_form": hit.word_form, "marker": hit.matched_marker}

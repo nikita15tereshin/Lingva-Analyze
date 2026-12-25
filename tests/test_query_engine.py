@@ -108,9 +108,11 @@ def test_frequency_range_and_export(db, indexed_corpus):
     assert any(m.startswith("Polizist") for m in markers)
     # Леммы с частотой ровно 1: в DE — все, кроме Jänner (встречается и в AT, но
     # считается per document, поэтому входит); "." пропущен индексатором (PUNCT).
+    # FREQ 1-5 оставляет только слова длиной строго больше 3 букв, поэтому
+    # короткие (der, man, §, 1, 2024) в выдачу не попадают.
     found = {m.split(" x ")[0] for m in markers}
-    expected = {"Jänner", "Polizist", "Bericht", "müssen", "Gesetz", "der",
-                "wohl", "man", "§", "1", "2024", "Bundesheer", "werden"}
+    expected = {"Jänner", "Polizist", "Bericht", "müssen", "Gesetz",
+                "wohl", "Bundesheer", "werden"}
     assert found == expected
 
     csv_bytes = export_parameter_csv(db, "T-FREQ")

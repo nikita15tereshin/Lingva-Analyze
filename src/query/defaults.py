@@ -15,8 +15,11 @@ DEFAULT_PARAMETERS = [
         "code": "P1",
         "name": "Нормативность (долженствование)",
         "query_type": "LEMMA_SET",
-        "markers": ["müssen", "sollen", "erforderlich", "notwendig"],
-        "comment": "Поиск по леммам: musste/gemusst находятся как müssen (учет морфологии).",
+        "markers": ["sollen", "müssen", "dürfen", "mögen", "können",
+                    "erforderlich", "notwendig"],
+        "comment": ("Поиск по леммам модальных глаголов (sollen, müssen, dürfen, "
+                    "mögen, können): все словоформы (muss/musste, darf, mag, kann) "
+                    "находятся по лемме (учет морфологии)."),
     },
     {
         "code": "P2",
@@ -29,8 +32,11 @@ DEFAULT_PARAMETERS = [
         "code": "P3",
         "name": "Модальность",
         "query_type": "LEMMA_SET",
-        "markers": ["wahrscheinlich", "vielleicht", "wohl", "man"],
-        "comment": "Для сужения 'wohl + man в одном предложении' скопируйте параметр и смените тип на LEMMA_AND.",
+        "markers": ["wahrscheinlich", "vielleicht", "wohl",
+                    "müssen", "dürfen", "können", "mögen"],
+        "comment": ("Модальные глаголы (müssen, dürfen, können, mögen) по всем "
+                    "словоформам + маркеры вероятности; местоимение man убрано. "
+                    "Для связки 'wohl + man' скопируйте параметр и смените тип на LEMMA_AND."),
     },
     {
         "code": "P4",
@@ -55,10 +61,18 @@ DEFAULT_PARAMETERS = [
     },
     {
         "code": "P9",
-        "name": "Гендерные формы (-in)",
+        "name": "Гендерные формы (-in / -innen)",
         "query_type": "WORD_REGEX",
-        "markers": [r"in\b"],
-        "comment": "Регулярка по словоформе; при индекции сохраняется фактическая форма (Polizistin).",
+        "markers": [{
+            "pattern": r"(?:in|innen)$",
+            "pos": ["NOUN", "PROPN"],
+            "min_letters": 4,
+            "exclude": ["in"],
+        }],
+        "comment": ("Существительные с суффиксом -in / -innen длиной > 3 букв; "
+                    "отдельное слово in и не-существительные (darin, beginnen, "
+                    "gewinnen) отсеиваются. LLM-фильтр отделяет реальные "
+                    "феминитивы от Berlin/Medizin/Termin."),
     },
     {
         "code": "P7",
@@ -81,9 +95,18 @@ DEFAULT_PARAMETERS = [
         "name": "Слова с частотой от 1 до 5 в документе",
         "query_type": "FREQUENCY_RANGE",
         "markers": {"min": 1, "max": 5},
-        "comment": "Прикол А: редкие леммы (не более 5 вхождений на документ).",
+        "comment": ("Прикол А: редкие леммы (не более 5 вхождений на документ), "
+                    "только слова длиной > 3 букв."),
     },
 ]
+
+# Маркеры старых версий сидов: при совпадении с ними seed_defaults обновляет
+# параметр до актуального набора (уже засеянные БД иначе остались бы со старыми).
+LEGACY_PARAMETER_MARKERS = {
+    "P1": [["müssen", "sollen", "erforderlich", "notwendig"]],
+    "P3": [["wahrscheinlich", "vielleicht", "wohl", "man"]],
+    "P9": [[r"in\b"]],
+}
 
 DEFAULT_LEXICAL_PAIRS = [
     # concept, de_word, at_word, ch_word
@@ -157,14 +180,35 @@ def _pair_is_degenerate(pair: LexicalPair) -> bool:
     return bool(at_key and ch_key and at_key == ch_key)
 
 
+def _repair_legacy_markers(param: QueryParameter, spec: dict) -> bool:
+    """Обновляет маркеры ранее засеянного пресета, если они совпадают со старым дефолтом."""
+    legacy_sets = LEGACY_PARAMETER_MARKERS.get(spec["code"])
+    if not legacy_sets:
+        return False
+    try:
+        current = json.loads(param.markers) if param.markers else []
+    except (TypeError, json.JSONDecodeError):
+        return False
+    if current not in legacy_sets or current == spec["markers"]:
+        return False
+    param.markers = json.dumps(spec["markers"], ensure_ascii=False)
+    if spec.get("comment"):
+        param.comment = spec["comment"]
+    param.name = spec["name"]
+    return True
+
+
 def seed_defaults(db: Session) -> dict:
     """Создает отсутствующие параметры, пары и омонимы. Возвращает счетчики."""
     from src.db.models import SemanticShift
 
     added_params = 0
+    repaired_params = 0
     for spec in DEFAULT_PARAMETERS:
         exists = db.query(QueryParameter).filter(QueryParameter.code == spec["code"]).first()
         if exists:
+            if _repair_legacy_markers(exists, spec):
+                repaired_params += 1
             continue
         db.add(QueryParameter(
             code=spec["code"],
@@ -222,6 +266,7 @@ def seed_defaults(db: Session) -> dict:
         added_shifts += 1
 
     db.commit()
-    return {"parameters": added_params, "lexical_pairs": added_pairs,
+    return {"parameters": added_params, "parameters_repaired": repaired_params,
+            "lexical_pairs": added_pairs,
             "lexical_pairs_repaired": repaired_pairs,
             "semantic_shifts": added_shifts}

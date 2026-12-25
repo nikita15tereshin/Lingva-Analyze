@@ -271,12 +271,35 @@ export interface ResolutionStats {
 
 export interface HitContextDto {
   document: string
+  document_id?: number | null
   code: string | null
   country: string | null
   sentence: string
+  page?: number | null
   marker: string | null
   word_form: string | null
+  /** Ключ группировки «По словам» (слово/лемма, вычисляется бэкендом). */
+  word?: string | null
   resolution: string | null
+}
+
+export interface LlmFilterState {
+  supported: boolean
+  mode: string | null
+  total: number
+  kept: number
+  rejected: number
+  remaining: number
+  active: boolean
+}
+
+export interface LlmFilterResult extends LlmFilterState {
+  parameter: string
+  batches?: number
+  failed_batches?: number
+  skipped?: number
+  words?: number
+  restored?: number
 }
 
 export interface ParameterStatisticsDto {
@@ -284,6 +307,7 @@ export interface ParameterStatisticsDto {
   by_marker: MarkerStat[]
   resolution: ResolutionStats
   hits: HitContextDto[]
+  llm_filter?: LlmFilterState
 }
 
 export interface CorpusStatisticsRow {
