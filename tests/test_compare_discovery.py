@@ -700,13 +700,17 @@ def test_semantic_candidates_overflow_keeps_rare_unique(db):
         db, doc_a.id, doc_b.id, index_a, index_b, diff,
         max_unique_per_side=1,
     )
-    # Окно = 1 на сторону; второй уникальный термин ушёл в overflow (не потерян)
+    # Окно = 1 на сторону; второй уникальный термин ушёл в overflow (не потерян).
+    # Длинный композит Wohnungseinbruchdiebstahl получает бонус за длину и попадает
+    # в ядро, короткий Kraftwag уходит в overflow — оба термина сохранены.
     assert len(sem["distinctive_a"]) == 1
     assert len(sem["distinctive_overflow_a"]) == 1
     overflow_a = {it["lemma"] for it in sem["distinctive_overflow_a"]}
     overflow_b = {it["lemma"] for it in sem["distinctive_overflow_b"]}
+    distinctive_b = {it["lemma"] for it in sem["distinctive_b"]}
     assert "Tatortprinzip" in overflow_a          # freq 1, но не потерян
-    assert "Wohnungseinbruchdiebstahl" in overflow_b
+    assert "Wohnungseinbruchdiebstahl" in distinctive_b   # композит приоритетнее
+    assert "Kraftwag" in overflow_b               # не потерян в overflow
     assert sem["distinctive_overflow_total"] == (
         len(sem["distinctive_overflow_a"]) + len(sem["distinctive_overflow_b"])
     )
@@ -869,3 +873,129 @@ def test_build_semantic_candidates_limit_auto_vs_override(db):
     )
     assert override["candidate_cap_per_side"] == 3
     assert len(override["distinctive_a"]) <= 3
+
+
+# --- 15. Recall-улучшения: кросс-видимость батчей, композиты, якоря --------
+
+def test_discovery_batches_cross_visibility_core():
+    """Ядро A видит ВСЁ ядро B (и наоборот) в перекрёстных батчах больших доков."""
+    payload = {
+        "country_a": "DE", "country_b": "AT",
+        "core_terms_a": [f"Medikament{i}" for i in range(150)],
+        "core_terms_b": [f"Wirkstoff{i}" for i in range(150)],
+        "rare_terms_a": [], "rare_terms_b": [],
+    }
+    batches = compare_llm.build_discovery_batches(payload)
+    core_b = set(payload["core_terms_b"])
+    seen_a = set()
+    for batch in batches:
+        if batch.get("focus_side") == "A":
+            # каждый A-фокус батч видит ВСЁ ядро B
+            assert core_b <= set(batch["terms_b"])
+            seen_a |= set(batch["terms_a"])
+    assert seen_a == set(payload["core_terms_a"])
+
+
+def test_distinctive_compound_priority_and_fragment_demotion():
+    """Композит обгоняет редкое короткое слово, но не частотную лексику; обрубок демотирован."""
+    from src.query.compare import select_distinctive_lemmas
+    index_target = {
+        "Stelle": [(0, i) for i in range(60)],         # частотная короткая лексика
+        "Haus": [(1, i) for i in range(5)],            # короткое слово, freq 5
+        "Krankenversicherung": [(2, 0)],               # редкий композит, freq 1
+        "Krankenhaus": [(3, i) for i in range(9)],     # более частый NOUN (для префикса)
+        "Kranken": [(4, 0)],                           # обрубок-префикс (freq 1)
+    }
+    pos = {
+        "Stelle": ["NOUN"], "Haus": ["NOUN"],
+        "Krankenversicherung": ["NOUN"], "Krankenhaus": ["NOUN"], "Kranken": ["NOUN"],
+    }
+    selected = select_distinctive_lemmas(index_target, {}, pos_by_lemma=pos)
+    order = [row["lemma"] for row in selected]
+    # редкий композит обгоняет короткое слово freq 5 ...
+    assert order.index("Krankenversicherung") < order.index("Haus")
+    # ... но частотная лексика (freq 60) остаётся выше композита
+    assert order.index("Stelle") < order.index("Krankenversicherung")
+    # обрубок-префикс демотирован в самый конец
+    assert order[-1] == "Kranken"
+
+
+def test_anchor_terms_bridge_unique_to_skewed_shared():
+    """Якоря: перекошенный NOUN и сильно перекошенный ADJ; сбалансированные — нет."""
+    from src.query.compare import _collect_anchor_terms
+    index_a = {
+        "Behandlung": [(0, i) for i in range(30)],
+        "günstig": [(1, i) for i in range(20)],
+        "teuer": [(2, i) for i in range(16)],
+        "Büro": [(3, i) for i in range(14)],
+    }
+    index_b = {
+        "Behandlung": [(0, i) for i in range(2)],
+        "günstig": [(1, 0)],
+        "teuer": [(2, i) for i in range(6)],
+        "Büro": [(3, i) for i in range(2)],
+        "Füller": [(4, i) for i in range(29)],
+    }
+    pos = {"Behandlung": ["NOUN"], "günstig": ["ADJ"], "teuer": ["ADJ"],
+           "Büro": ["NOUN"], "Füller": ["NOUN"]}
+    anchors = _collect_anchor_terms(index_a, index_b, pos, pos, top_nouns=0)
+    assert set(anchors["a"]) == {"Behandlung", "günstig"}
+    assert anchors["b"] == []
+    # топ частотных NOUN-якорей добавляется отдельно
+    anchors_top = _collect_anchor_terms(index_a, index_b, pos, pos, top_nouns=2)
+    assert "Büro" in anchors_top["a"]
+    assert "Füller" in anchors_top["b"]
+
+
+def test_discovery_payload_and_batches_carry_anchors():
+    """Якоря доходят до payload, каждого батча и промпта Discovery."""
+    res = {
+        "doc_a": {"country": "DE"},
+        "doc_b": {"country": "AT"},
+        "semantic_candidates": {
+            "distinctive_a": [{"lemma": "Hausarzt", "word_forms": ["Hausarzt"]}],
+            "distinctive_b": [{"lemma": "Ordination", "word_forms": ["Ordination"]}],
+            "distinctive_overflow_a": [],
+            "distinctive_overflow_b": [],
+            "anchor_terms": {"a": ["Behandlung"], "b": ["Behandlung"]},
+        },
+        "function_words": [],
+    }
+    payload = compare_llm.build_discovery_payload(res)
+    assert "Behandlung" in payload["anchors_a"]
+    assert "Behandlung" in payload["anchors_b"]
+    batches = compare_llm.build_discovery_batches(payload)
+    assert batches
+    assert all("Behandlung" in b["anchors_a"] for b in batches)
+    assert all("Behandlung" in b["anchors_b"] for b in batches)
+    prompt = compare_llm._discovery_prompt(batches[0])
+    assert "ЯКОРЯ" in prompt
+    assert "Behandlung" in prompt
+
+
+def test_discovery_drops_anchor_anchor_pairs_keeps_core_anchor():
+    """anchor<->anchor отсекается детерминированно; core<->anchor проходит."""
+    payload = {
+        "country_a": "DE", "country_b": "AT",
+        "core_terms_a": ["Klinik"],
+        "core_terms_b": ["Ordination"],
+        "rare_terms_a": [], "rare_terms_b": [],
+        "anchors_a": ["Behandlung"],
+        "anchors_b": ["Therapie"],
+    }
+
+    def fake_llm(prompt):
+        return json.dumps({
+            "pairs": [
+                {"lemma_a": "Behandlung", "lemma_b": "Therapie",
+                 "relation_type": "lexical_equivalent", "confidence": 0.8},
+                {"lemma_a": "Klinik", "lemma_b": "Therapie",
+                 "relation_type": "lexical_equivalent", "confidence": 0.8},
+            ],
+            "regionalisms": [],
+        }, ensure_ascii=False)
+
+    out = compare_llm.discover_compare_candidates(payload, llm_call=fake_llm)
+    keys = {(p["lemma_a"], p["lemma_b"]) for p in out["pairs"]}
+    assert ("Behandlung", "Therapie") not in keys   # anchor <-> anchor отсечена
+    assert ("Klinik", "Therapie") in keys            # core <-> anchor прошла

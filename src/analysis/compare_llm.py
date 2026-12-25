@@ -546,6 +546,27 @@ def build_discovery_payload(
     rare_a = [term for term in rare_a if term.lower() not in core_low_a]
     rare_b = [term for term in rare_b if term.lower() not in core_low_b]
 
+    # Якоря (мост recall): перекошенные/частотные общие термины сторон. Уже
+    # присутствующие в terms исключаем, чтобы не дублировать список.
+    anchor_src = sem.get("anchor_terms") or {}
+    exclude_a = {term.lower() for term in (core_a + rare_a)}
+    exclude_b = {term.lower() for term in (core_b + rare_b)}
+
+    def _collect_anchors(key: str, exclude_low: set[str]) -> list[str]:
+        terms: list[str] = []
+        for raw in anchor_src.get(key) or []:
+            term = _clean_term(str(raw))
+            if (
+                _is_discovery_term(term)
+                and term.lower() not in exclude_low
+                and term not in terms
+            ):
+                terms.append(term)
+        return terms
+
+    anchors_a = _collect_anchors("a", exclude_a)
+    anchors_b = _collect_anchors("b", exclude_b)
+
     doc_a = res.get("doc_a") or {}
     doc_b = res.get("doc_b") or {}
     return {
@@ -557,6 +578,8 @@ def build_discovery_payload(
         "core_terms_b": core_b,
         "rare_terms_a": rare_a,
         "rare_terms_b": rare_b,
+        "anchors_a": anchors_a,
+        "anchors_b": anchors_b,
         "surface_to_lemma_a": surface_a,
         "surface_to_lemma_b": surface_b,
     }
@@ -611,6 +634,10 @@ def build_discovery_batches(payload: dict) -> list[dict]:
         all_b = _dedupe_terms(list(payload.get("terms_b") or []))
     if not (all_a or all_b):
         return []
+    # Якоря передаём ПОЛНЫМ компактным блоком в каждый батч (перекрёстная
+    # видимость: любой термин одной стороны видит все якоря другой).
+    anchors_a = _dedupe_terms(list(payload.get("anchors_a") or []))
+    anchors_b = _dedupe_terms(list(payload.get("anchors_b") or []))
 
     def _batch(terms_a: list[str], terms_b: list[str], focus_side: str) -> dict:
         return {
@@ -618,6 +645,8 @@ def build_discovery_batches(payload: dict) -> list[dict]:
             "country_b": country_b,
             "terms_a": terms_a,
             "terms_b": terms_b,
+            "anchors_a": anchors_a,
+            "anchors_b": anchors_b,
             "focus_side": focus_side,
         }
 
@@ -775,6 +804,24 @@ def _discovery_prompt(payload: dict) -> str:
     else:
         focus_lines = []
         regional_side_line = "- side: 'A' или 'B'; lemma строго из списка соответствующей стороны;"
+    anchors_a = payload.get("anchors_a") or []
+    anchors_b = payload.get("anchors_b") or []
+    anchor_lines: list[str] = []
+    if anchors_a or anchors_b:
+        anchor_lines = [
+            "ЯКОРЯ (вспомогательный блок): частотные/перекошенные общие термины сторон, "
+            "которые тоже можно использовать как сторону пары.",
+            "- lemma_a допускается из terms_a ИЛИ anchors_a; lemma_b — из terms_b ИЛИ "
+            "anchors_b.",
+            "- РАЗРЕШАЕТСЯ пара: строго уникальный/дистинктивный термин одной стороны "
+            "<-> сильно перекошенный или частотный якорный общий термин другой стороны, "
+            "если в своих документах они выполняют роль региональных/терминологических "
+            "эквивалентов одного понятия.",
+            "- НЕ связывай два термина, если ОБА взяты из вспомогательных блоков "
+            "anchors (anchor<->anchor запрещено; минимум одна сторона — из terms).",
+            "anchors_a: " + json.dumps(anchors_a, ensure_ascii=False),
+            "anchors_b: " + json.dumps(anchors_b, ensure_ascii=False),
+        ]
     lines = [
         "Ты эксперт по немецкоязычным официально-деловым документам (DE, AT, CH).",
         f"Документ A — страна {payload.get('country_a') or 'не указана'}, "
@@ -786,7 +833,8 @@ def _discovery_prompt(payload: dict) -> str:
         "не ограничивайся 4-5 примерами, вытащи ВСЕ правдоподобные региональные (DE/AT/CH) "
         "и страновые правовые/институциональные эквиваленты между списком A и списком B. "
         "Правила:",
-        "- lemma_a строго из terms_a, lemma_b строго из terms_b (точное написание из списка);",
+        "- lemma_a строго из terms_a (или anchors_a, если блок якорей ниже), "
+        "lemma_b строго из terms_b (или anchors_b) — точное написание из списка;",
         "- разрешены и приветствуются аббревиатуры и разные части речи (NOUN <-> ADJ/PART), "
         "если термин обозначает одну процессуальную/юридическую роль;",
         f"- relation_type строго из {list(_DISCOVERY_RELATION_TYPES)}: "
@@ -803,6 +851,9 @@ def _discovery_prompt(payload: dict) -> str:
         "- поля: lemma_a, lemma_b, relation_type, concept, meaning, confidence (0..1), comment.",
         "- Язык: concept, meaning и comment пиши СТРОГО на русском; немецкие "
         "термины — только в lemma_a/lemma_b.",
+        "- Описания (meaning): если в переданном контексте (contexts) явно присутствует "
+        "расшифровка аббревиатуры или определение термина — используй именно её; не "
+        "придумывай альтернативную расшифровку по памяти.",
         "",
         "ВАЖНО про страновые законы и институты: прежде чем отправлять их в regionalisms, "
         "проверь, нет ли аналогичного закона/института того же профиля на второй стороне. "
@@ -816,12 +867,46 @@ def _discovery_prompt(payload: dict) -> str:
         regional_side_line,
         "- country: DE | AT | CH; meaning — немецкий эквивалент; confidence (0..1); comment.",
         "",
+        *anchor_lines,
+        *([""] if anchor_lines else []),
         "Верни ТОЛЬКО валидный JSON-объект без пояснений вида:",
         '{"pairs": [...], "regionalisms": [...]}.',
         "terms_a: " + json.dumps(payload.get("terms_a") or [], ensure_ascii=False),
         "terms_b: " + json.dumps(payload.get("terms_b") or [], ensure_ascii=False),
     ]
     return "\n".join(lines)
+
+
+def _core_term_index(payload: dict) -> tuple[set[str], set[str]]:
+    """Множества core-терминов (lower) сторон для отсева anchor<->anchor."""
+    core_a = payload.get("core_terms_a")
+    core_b = payload.get("core_terms_b")
+    if core_a is None:
+        core_a = payload.get("terms_a") or []
+    if core_b is None:
+        core_b = payload.get("terms_b") or []
+    return (
+        {str(t).strip().lower() for t in core_a if str(t).strip()},
+        {str(t).strip().lower() for t in core_b if str(t).strip()},
+    )
+
+
+def _drop_non_core_pairs(pairs: list[dict], payload: dict) -> list[dict]:
+    """Отбросить пары, где ОБЕ стороны не входят в core (anchor<->anchor).
+
+    Мост unique<->anchor разрешён, но склеивать два общих слова из вспомогательных
+    блоков anchors нельзя: минимум одна сторона пары должна быть из core_terms.
+    """
+    core_a, core_b = _core_term_index(payload)
+    kept: list[dict] = []
+    for item in pairs or []:
+        if not isinstance(item, dict):
+            continue
+        la = str(item.get("lemma_a") or "").strip().lower()
+        lb = str(item.get("lemma_b") or "").strip().lower()
+        if la in core_a or lb in core_b:
+            kept.append(item)
+    return kept
 
 
 def discover_compare_candidates(
@@ -857,7 +942,9 @@ def discover_compare_candidates(
         )
         parts.append(_normalize_discovery_result(parsed))
         _notify(progress, "discovery", index, total)
-    return _merge_discovery_results(parts)
+    merged = _merge_discovery_results(parts)
+    merged["pairs"] = _drop_non_core_pairs(merged.get("pairs") or [], payload)
+    return merged
 
 
 def _index_lemma_map(index: dict | None) -> dict[str, str]:
@@ -1560,12 +1647,19 @@ def _verification_prompt(batch: list[dict]) -> str:
         "в verified=false только из-за неверного типа связи. Разная часть речи "
         "(NOUN <-> ADJ/PART) допустима, если по контекстам это одна и та же "
         "процессуальная/юридическая роль.",
+        "Пара «строго уникальный/дистинктивный термин одной стороны <-> сильно "
+        "перекошенный или частотный общий (якорный) термин другой стороны» — ВАЛИДНА, "
+        "если по контекстам это региональный/терминологический эквивалент одного "
+        "понятия; все запреты выше остаются в силе.",
         "Необязательное поле relation_type в вердикте уточняет тип связи пары: "
         "lexical_equivalent | functional_equivalent | conceptual_overlap; "
         "оно применяется к подтверждённому элементу автоматически.",
         "Язык полей meaning, concept и comment — СТРОГО русский (для пар); немецкие "
         "термины допустимы только в кавычках при ссылке на оригинал. Если уточняешь "
         "meaning/concept пары — пиши их на русском, не переписывай на немецкий.",
+        "Описания (meaning/concept): если в переданном контексте (contexts) явно "
+        "присутствует расшифровка аббревиатуры или определение термина — используй "
+        "именно её; не придумывай альтернативную расшифровку по памяти.",
         "Верни ТОЛЬКО JSON-объект без пояснений:",
         '{"items": [{"id": int, "verified": bool, "confidence": float, '
         '"relation_type": str | null, "meaning": str | null, "concept": str | null, '

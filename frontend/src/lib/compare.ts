@@ -1,4 +1,4 @@
-import type { CompareResultDto, LlmCompareItem } from '@/api/types'
+import type { CompareResponse, CompareResultDto, LlmCompareItem } from '@/api/types'
 
 // Паритет с src/analysis/compare_llm.py и src/ui/app.py (вкладки сравнения).
 
@@ -214,6 +214,63 @@ export function regionalRows(
     for (const item of res[key] ?? []) {
       add(side, item.region ?? '', item.lemma ?? '', item.meaning ?? '', 'dictionary', 'словарь БД', null)
     }
+  }
+  return rows
+}
+
+export interface DivergenceRow {
+  side: 'A' | 'B'
+  lemma: string
+  pos: string
+  freq_own: number
+  freq_other: number
+  ratio: string | number
+}
+
+// Паритет с листом Excel «Частотное расхождение».
+export function divergenceRows(resp: CompareResponse | null | undefined): DivergenceRow[] {
+  const rows: DivergenceRow[] = []
+  for (const it of resp?.frequency_divergence ?? []) {
+    const lemma = text(it && it.lemma).trim()
+    if (!lemma) continue
+    rows.push({
+      side: it.side === 'B' ? 'B' : 'A',
+      lemma,
+      pos: text(it.pos),
+      freq_own: Number(it.freq_own) || 0,
+      freq_other: Number(it.freq_other) || 0,
+      ratio: it.ratio ?? '',
+    })
+  }
+  return rows
+}
+
+export interface FilteredRow {
+  type: string
+  lemma_a: string
+  lemma_b: string
+  lemma: string
+  relation_type: string
+  country: string
+  meaning: string
+  comment: string
+}
+
+// Паритет с листом Excel «Filtered_Pairs» (отклонённые домен/гео/верификатором).
+export function filteredRows(resp: CompareResponse | null | undefined): FilteredRow[] {
+  const rows: FilteredRow[] = []
+  for (const it of resp?.filtered_pairs ?? []) {
+    if (!it) continue
+    rows.push({
+      type: text(it.type) || 'pair',
+      lemma_a: text(it.lemma_a).trim(),
+      lemma_b: text(it.lemma_b).trim(),
+      lemma: text(it.lemma).trim(),
+      relation_type: text(it.relation_type),
+      country: text(it.country),
+      meaning: text(it.meaning),
+      comment: text(it.comment),
+    })
   }
   return rows
 }

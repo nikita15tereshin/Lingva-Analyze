@@ -972,3 +972,122 @@ def test_export_xlsx_filtered_pairs_and_divergence_keep_qa_and_selfcheck_ok():
     _, summary = _rows("Сводка")
     summary_map = {row["Показатель"]: row["Значение"] for row in summary}
     assert summary_map["Самопроверка"] == "OK"
+
+
+def test_v1_compare_response_has_divergence_and_filtered_fields(db_session, monkeypatch):
+    """JSON-ответ /api/v1/compare содержит frequency_divergence и filtered_pairs."""
+    db, Session = db_session
+    doc_a, doc_b = _seed_two_docs(db)
+    monkeypatch.setattr(api_v1, "SessionLocal", Session)
+    comparison_cache.clear_comparisons()
+    client = TestClient(api_main.app)
+
+    resp = client.post("/api/v1/compare", json={
+        "doc_a_id": doc_a.id, "doc_b_id": doc_b.id,
+    })
+    assert resp.status_code == 200
+    body = resp.json()
+    assert isinstance(body.get("frequency_divergence"), list)
+    assert isinstance(body.get("filtered_pairs"), list)
+    comparison_cache.clear_comparisons()
+
+
+def test_comparison_extra_reuses_excel_helpers():
+    """_comparison_extra отдаёт те же структуры, что листы Excel."""
+    from src.api.v1 import _comparison_extra
+
+    res = {
+        "frequency_divergence_a": [
+            {"lemma": "Behandlung", "pos": "NOUN", "freq_own": 30,
+             "freq_other": 2, "ratio": 7.5},
+        ],
+        "frequency_divergence_b": [],
+        "verification_rejected": [
+            {"type": "pair", "lemma_a": "Berlin", "lemma_b": "Wien",
+             "relation_type": "lexical_equivalent", "country": "",
+             "meaning": "", "comment": "детерминированный фильтр: гео-пара"},
+        ],
+    }
+    extra = _comparison_extra(res)
+    assert extra["frequency_divergence"] == [
+        {"side": "A", "lemma": "Behandlung", "pos": "NOUN",
+         "freq_own": 30, "freq_other": 2, "ratio": 7.5},
+    ]
+    assert len(extra["filtered_pairs"]) == 1
+    assert extra["filtered_pairs"][0]["lemma_a"] == "Berlin"
+    assert "гео-пара" in extra["filtered_pairs"][0]["comment"]
+
+
+def test_v1_compare_filtered_pairs_matches_excel(db_session, monkeypatch):
+    """Отклонённая на Verification пара приходит в filtered_pairs и совпадает с Excel."""
+    from openpyxl import load_workbook
+    from src.analysis import compare_llm as compare_llm_module
+
+    db, Session = db_session
+    doc_a = create_document(db, filename="de.pdf", country="DE")
+    doc_b = create_document(db, filename="at.pdf", country="AT")
+    save_nlp_data_to_db(db, doc_a.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "Klinik", "lemma": "Klinik", "pos": "NOUN"},
+        {"word": "Behandlung", "lemma": "Behandlung", "pos": "NOUN"},
+    ]}]})
+    save_nlp_data_to_db(db, doc_b.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "Ordination", "lemma": "Ordination", "pos": "NOUN"},
+        {"word": "Therapie", "lemma": "Therapie", "pos": "NOUN"},
+    ]}]})
+
+    def fake_complete_once(prompt, temperature=0.1, on_retry=None):
+        if "terms_a:" in prompt:
+            return json.dumps({
+                "pairs": [{
+                    "lemma_a": "Behandlung", "lemma_b": "Ordination",
+                    "relation_type": "lexical_equivalent",
+                    "concept": "лечение", "meaning": "лечение",
+                    "confidence": 0.9, "comment": "тест",
+                }],
+                "regionalisms": [],
+            }, ensure_ascii=False)
+        return json.dumps({"items": [{
+            "id": 0, "verified": False, "confidence": 0.1,
+            "comment": "не эквивалент (тест)",
+        }]}, ensure_ascii=False)
+
+    monkeypatch.setattr(compare_llm_module, "complete_once", fake_complete_once)
+    monkeypatch.setattr(api_v1, "SessionLocal", Session)
+    comparison_cache.clear_comparisons()
+    comparison_cache.clear_compare_jobs()
+    client = TestClient(api_main.app)
+
+    resp = client.post("/api/v1/compare", json={
+        "doc_a_id": doc_a.id, "doc_b_id": doc_b.id, "use_llm": True,
+    })
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    fp = body["filtered_pairs"]
+    assert len(fp) == 1
+    assert fp[0]["lemma_a"] == "Behandlung"
+    assert fp[0]["lemma_b"] == "Ordination"
+    assert "не эквивалент" in fp[0]["comment"]
+
+    # Excel-лист Filtered_Pairs совпадает с API filtered_pairs
+    xresp = client.get(f"/api/v1/compare/{body['run_id']}/export.xlsx")
+    assert xresp.status_code == 200
+    wb = load_workbook(io.BytesIO(xresp.content))
+    vals = list(wb["Filtered_Pairs"].iter_rows(values_only=True))
+    headers = list(vals[0])
+    rows = [dict(zip(headers, r)) for r in vals[1:]]
+    assert len(rows) == 1
+    assert rows[0]["lemma_a"] == "Behandlung"
+    assert rows[0]["lemma_b"] == "Ordination"
+    assert rows[0]["comment"] == fp[0]["comment"]
+
+    # Асинхронная задача /compare/jobs тоже отдаёт filtered_pairs
+    start = client.post("/api/v1/compare/jobs", json={
+        "doc_a_id": doc_a.id, "doc_b_id": doc_b.id, "use_llm": True,
+    })
+    assert start.status_code == 200, start.text
+    status = _wait_compare_job(client, start.json()["job_id"])
+    assert status["status"] == "done"
+    assert len(status["result"]["filtered_pairs"]) == 1
+    assert status["result"]["filtered_pairs"][0]["lemma_a"] == "Behandlung"
+    comparison_cache.clear_comparisons()
+    comparison_cache.clear_compare_jobs()

@@ -191,6 +191,19 @@ class ComparePayloadV1(BaseModel):
     limit: int = 0
 
 
+def _comparison_extra(res: dict | None) -> dict:
+    """Доп. поля ответа compare, идентичные листам Excel (расхождение/отсеяно)."""
+    from src.query.export import (
+        _comparison_divergence_rows,
+        _comparison_filtered_rows,
+    )
+    data = res or {}
+    return {
+        "frequency_divergence": _comparison_divergence_rows(data),
+        "filtered_pairs": _comparison_filtered_rows(data),
+    }
+
+
 @router.post("/compare")
 async def compare_v1(payload: ComparePayloadV1):
     """compare_documents + опционально LLM-контур; результат кладётся в кэш."""
@@ -227,11 +240,14 @@ async def compare_v1(payload: ComparePayloadV1):
     )
     run_id = uuid.uuid4().hex
     comparison_cache.put_comparison(run_id, res, llm_items, p_hash)
+    extra = _comparison_extra(res)
     return {
         "run_id": run_id,
         "params_hash": p_hash,
         "compare": res,
         "llm_items": llm_items,
+        "frequency_divergence": extra["frequency_divergence"],
+        "filtered_pairs": extra["filtered_pairs"],
     }
 
 
@@ -414,6 +430,7 @@ def _run_compare_job(
         )
         run_id = uuid.uuid4().hex
         comparison_cache.put_comparison(run_id, res, llm_items, p_hash)
+        extra = _comparison_extra(res)
         comparison_cache.update_compare_job(
             job_id,
             status="done",
@@ -426,6 +443,8 @@ def _run_compare_job(
                 "params_hash": p_hash,
                 "compare": res,
                 "llm_items": llm_items,
+                "frequency_divergence": extra["frequency_divergence"],
+                "filtered_pairs": extra["filtered_pairs"],
             },
         )
     except CompareCancelled:

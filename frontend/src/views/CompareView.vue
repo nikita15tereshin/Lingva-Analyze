@@ -17,6 +17,8 @@ import PageHeader from '@/components/PageHeader.vue'
 import { useDocumentsStore } from '@/stores/documents'
 import {
   REGION_REVIEW_FLAG,
+  divergenceRows,
+  filteredRows,
   orthoRows,
   pairRowsFromDictionary,
   pairRowsFromLlm,
@@ -58,9 +60,10 @@ const elapsedSec = ref(0)
 const stageStartedElapsed = ref(0)
 const cancelRequested = ref(false)
 const cancelling = ref(false)
-const activeTab = ref<'pairs' | 'ortho' | 'regional'>('pairs')
+const activeTab = ref<'pairs' | 'ortho' | 'regional' | 'divergence' | 'filtered'>('pairs')
 const filterQuery = ref('')
 const relationFilter = ref('')
+const divergenceSide = ref<'all' | 'A' | 'B'>('all')
 const confirmRegion = ref(false)
 const saving = ref(false)
 const downloading = ref(false)
@@ -279,6 +282,8 @@ const ortho = computed(() => (compare.value ? orthoRows(compare.value) : []))
 const regional = computed(() =>
   compare.value ? regionalRows(compare.value, split.value.regional) : [],
 )
+const divergence = computed(() => divergenceRows(result.value))
+const filteredList = computed(() => filteredRows(result.value))
 
 const relationTypes = computed(() =>
   Array.from(new Set(pairRows.value.map((row) => row.relation_type).filter(Boolean))).sort(),
@@ -361,6 +366,24 @@ const filteredRegional = computed(() =>
     matches([row.lemma, row.meaning, row.country, row.comment, row.side], normalizedFilter.value),
   ),
 )
+const filteredDivergence = computed(() =>
+  divergence.value
+    .filter((row) => divergenceSide.value === 'all' || row.side === divergenceSide.value)
+    .filter((row) =>
+      matches(
+        [row.lemma, row.pos, row.side, row.freq_own, row.freq_other, row.ratio],
+        normalizedFilter.value,
+      ),
+    ),
+)
+const filteredRejected = computed(() =>
+  filteredList.value.filter((row) =>
+    matches(
+      [row.lemma_a, row.lemma_b, row.lemma, row.type, row.relation_type, row.country, row.meaning, row.comment],
+      normalizedFilter.value,
+    ),
+  ),
+)
 
 const pairsWithSegments = computed(() =>
   filteredPairs.value.map((row, index) => ({
@@ -381,6 +404,18 @@ const regionalWithKeys = computed(() =>
   filteredRegional.value.map((row, index) => ({
     ...row,
     key: `regional-${row.side}-${row.lemma}-${index}`,
+  })),
+)
+const divergenceWithKeys = computed(() =>
+  filteredDivergence.value.map((row, index) => ({
+    ...row,
+    key: `div-${row.side}-${row.lemma}-${index}`,
+  })),
+)
+const rejectedWithKeys = computed(() =>
+  filteredRejected.value.map((row, index) => ({
+    ...row,
+    key: `rej-${row.lemma_a}-${row.lemma_b}-${row.lemma}-${index}`,
   })),
 )
 
@@ -516,10 +551,11 @@ async function saveToDictionary() {
   }
 }
 
-function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
+function selectTab(tab: 'pairs' | 'ortho' | 'regional' | 'divergence' | 'filtered') {
   activeTab.value = tab
   filterQuery.value = ''
   relationFilter.value = ''
+  divergenceSide.value = 'all'
   activeFocus.value = null
 }
 </script>
@@ -803,6 +839,22 @@ function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
                 >
                   Регионализмы <span class="ml-1 tabular-nums text-slate-500">{{ regional.length }}</span>
                 </button>
+                <button
+                  type="button"
+                  class="-mb-px border-b-2 px-1 py-2"
+                  :class="activeTab === 'divergence' ? 'border-slate-900 font-medium text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'"
+                  @click="selectTab('divergence')"
+                >
+                  Расхождение <span class="ml-1 tabular-nums text-slate-500">{{ divergence.length }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="-mb-px border-b-2 px-1 py-2"
+                  :class="activeTab === 'filtered' ? 'border-slate-900 font-medium text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'"
+                  @click="selectTab('filtered')"
+                >
+                  Отсеяно <span class="ml-1 tabular-nums text-slate-500">{{ filteredList.length }}</span>
+                </button>
               </div>
 
               <div class="flex-1 overflow-y-auto p-3">
@@ -924,7 +976,7 @@ function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
                   </p>
                 </div>
 
-                <div v-else class="space-y-2">
+                <div v-else-if="activeTab === 'regional'" class="space-y-2">
                   <div
                     v-for="row in regionalWithKeys"
                     :key="row.key"
@@ -962,6 +1014,70 @@ function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
                   </div>
                   <p v-if="regionalWithKeys.length === 0" class="text-xs text-slate-500">
                     Регионализмов не найдено.
+                  </p>
+                </div>
+
+                <div v-else-if="activeTab === 'divergence'" class="space-y-2">
+                  <p class="text-xs text-slate-500">
+                    Односторонние перепредставленные общие термины (NOUN/VERB): слово есть в обоих документах, но сильно перекошено по частоте.
+                  </p>
+                  <div class="flex gap-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      class="rounded border px-2 py-0.5 font-medium"
+                      :class="divergenceSide === 'all' ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'"
+                      @click="divergenceSide = 'all'"
+                    >Все</button>
+                    <button
+                      type="button"
+                      class="rounded border px-2 py-0.5 font-medium"
+                      :class="divergenceSide === 'A' ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'"
+                      @click="divergenceSide = 'A'"
+                    >A</button>
+                    <button
+                      type="button"
+                      class="rounded border px-2 py-0.5 font-medium"
+                      :class="divergenceSide === 'B' ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'"
+                      @click="divergenceSide = 'B'"
+                    >B</button>
+                  </div>
+                  <div
+                    v-for="row in divergenceWithKeys"
+                    :key="row.key"
+                    class="rounded-lg border border-slate-200 p-2.5"
+                  >
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">{{ row.side }}</span>
+                      <span class="wrap-anywhere text-sm font-semibold text-slate-900">{{ row.lemma }}</span>
+                      <span v-if="row.pos" class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600">{{ row.pos }}</span>
+                      <span class="ml-auto tabular-nums text-[11px] text-slate-600">{{ row.freq_own }} : {{ row.freq_other }}</span>
+                      <span v-if="row.ratio !== ''" class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] tabular-nums text-slate-600">×{{ row.ratio }}</span>
+                    </div>
+                  </div>
+                  <p v-if="divergenceWithKeys.length === 0" class="text-xs text-slate-500">
+                    Частотных расхождений не найдено.
+                  </p>
+                </div>
+
+                <div v-else class="space-y-2">
+                  <p class="text-xs text-slate-500">
+                    Отсеяно детерминированным фильтром (домен/URL, гео) или верификатором — это НЕ grounding-аудит (QA_Rejects).
+                  </p>
+                  <div
+                    v-for="row in rejectedWithKeys"
+                    :key="row.key"
+                    class="rounded-lg border border-slate-200 p-2.5"
+                  >
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">{{ row.type }}</span>
+                      <span class="wrap-anywhere text-sm font-semibold text-slate-900">{{ row.lemma_a || row.lemma }}<template v-if="row.lemma_b"> ↔ {{ row.lemma_b }}</template></span>
+                      <span v-if="row.relation_type" class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600">{{ row.relation_type }}</span>
+                      <span v-if="row.country" class="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600">{{ row.country }}</span>
+                    </div>
+                    <p v-if="row.comment" class="wrap-anywhere mt-1 text-xs text-slate-500">{{ row.comment }}</p>
+                  </div>
+                  <p v-if="rejectedWithKeys.length === 0" class="text-xs text-slate-500">
+                    Отсеянных элементов нет.
                   </p>
                 </div>
               </div>

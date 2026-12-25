@@ -1,5 +1,6 @@
 # Сравнительный анализ двух документов (Этап 3).
 
+import math
 import re
 from typing import Callable
 from sqlalchemy.orm import Session
@@ -54,6 +55,13 @@ _ASYMMETRY_MIN_FREQ = 2
 # Минимальная абсолютная частота для слоя «частотное расхождение» (перекос
 # общих слов между документами): отсекает единичный шум.
 _DIVERGENCE_MIN_FREQ = 5
+# Якорные термины для Discovery (мост recall «уникальный термин <-> частый/перекошенный
+# общий термин»): топ частотных NOUN-якорей на сторону; ADJ — только при сильном перекосе.
+_ANCHOR_TOP_NOUNS = 40
+_ANCHOR_ADJ_MIN_FREQ = 15
+_ANCHOR_ADJ_MIN_RATIO = 10.0
+# Универсальный бонус к скору за немецкое сложное существительное (Kompositum).
+_COMPOUND_BONUS = 1.5
 
 
 def adaptive_distinctive_cap(unique_a: int, unique_b: int) -> int:
@@ -280,6 +288,125 @@ def _load_doc_word_forms(db: Session, doc_id: int) -> set[str]:
     return {word_form for (word_form,) in rows if word_form}
 
 
+def _compound_specificity(lemma: str, pos: str | None) -> float:
+    """Универсальный бонус за немецкое сложное существительное (Kompositum).
+
+    Не зависит от предметной области: длинные существительные (>= 12 символов)
+    и дефисные композиты — носители терминологии в любом домене (медицина,
+    право, финансы, техника). Не-существительные бонуса не получают.
+    """
+    if pos not in ("NOUN", "PROPN"):
+        return 0.0
+    text = (lemma or "").strip()
+    if len(text) >= 12 or ("-" in text and len(text) >= 8):
+        return _COMPOUND_BONUS
+    return 0.0
+
+
+def _prefix_fragment_set(index: dict) -> set[str]:
+    """Леммы-обрубки вёрстки: строгий префикс значительно более частой леммы.
+
+    Универсально (без списков слов): если короткий токен — строгий префикс более
+    длинной леммы того же документа и встречается существенно реже её
+    (>= 3x и минимум +2 вхождения), это вероятный обрубок из переноса/узкой
+    колонки PDF. Строит карту «префикс -> макс. частота длинной леммы» за
+    O(n * длина), без O(n^2).
+    """
+    freq: dict[str, int] = {}
+    for lm, occ in (index or {}).items():
+        if lm:
+            freq[lm] = len(occ or [])
+    prefix_max: dict[str, int] = {}
+    for lm, f in freq.items():
+        low = lm.lower()
+        for k in range(4, len(low)):
+            p = low[:k]
+            if f > prefix_max.get(p, 0):
+                prefix_max[p] = f
+    fragments: set[str] = set()
+    for lm, f in freq.items():
+        low = lm.lower()
+        if len(low) < 4:
+            continue
+        if prefix_max.get(low, 0) >= max(f * 3, f + 2):
+            fragments.add(lm)
+    return fragments
+
+
+def _collect_anchor_terms(
+    index_a: dict,
+    index_b: dict,
+    pos_map_a: dict[str, list[str]],
+    pos_map_b: dict[str, list[str]],
+    top_nouns: int = _ANCHOR_TOP_NOUNS,
+    adj_min_freq: int = _ANCHOR_ADJ_MIN_FREQ,
+    adj_min_ratio: float = _ANCHOR_ADJ_MIN_RATIO,
+    ratio: float = _ASYMMETRY_RATIO,
+    min_freq: int = _DIVERGENCE_MIN_FREQ,
+) -> dict:
+    """Компактные якорные термины сторон для Discovery (мост recall).
+
+    Якорь — термин, который может оказаться эквивалентом уникального термина
+    противоположной стороны: (1) перекошенный общий NOUN/VERB (сильная
+    асимметрия); (2) общий ADJ только при очень сильном перекосе
+    (freq_own >= adj_min_freq и ratio >= adj_min_ratio); (3) топ частотных
+    NOUN-якорей стороны. Доменно-независимо.
+    """
+    total_a = max(1, sum(len(v or []) for v in (index_a or {}).values()))
+    total_b = max(1, sum(len(v or []) for v in (index_b or {}).values()))
+    shared = set(index_a or {}) & set(index_b or {})
+    anchors_a: list[str] = []
+    anchors_b: list[str] = []
+
+    def _pos(pos_map: dict, lemma: str) -> str | None:
+        return _pick_semantic_pos(pos_map.get(lemma) or [], lemma)
+
+    for lemma in shared:
+        if not lemma or _is_noise_lemma(lemma):
+            continue
+        fa = len((index_a or {}).get(lemma) or [])
+        fb = len((index_b or {}).get(lemma) or [])
+        if fa <= 0 or fb <= 0:
+            continue
+        ra, rb = fa / total_a, fb / total_b
+        pa, pb = _pos(pos_map_a, lemma), _pos(pos_map_b, lemma)
+        if ra >= ratio * rb and fa >= min_freq and ra > rb:
+            if pa in ("NOUN", "VERB"):
+                anchors_a.append(lemma)
+            elif pa == "ADJ" and fa >= adj_min_freq and ra >= adj_min_ratio * rb:
+                anchors_a.append(lemma)
+        elif rb >= ratio * ra and fb >= min_freq and rb > ra:
+            if pb in ("NOUN", "VERB"):
+                anchors_b.append(lemma)
+            elif pb == "ADJ" and fb >= adj_min_freq and rb >= adj_min_ratio * ra:
+                anchors_b.append(lemma)
+
+    def _top_nouns(index: dict, pos_map: dict) -> list[str]:
+        ranked = [
+            (len(occ or []), lm)
+            for lm, occ in (index or {}).items()
+            if lm and not _is_noise_lemma(lm) and _pos(pos_map, lm) == "NOUN"
+        ]
+        ranked.sort(key=lambda r: (-r[0], r[1].lower()))
+        return [lm for _f, lm in ranked[:top_nouns]]
+
+    anchors_a.extend(_top_nouns(index_a, pos_map_a))
+    anchors_b.extend(_top_nouns(index_b, pos_map_b))
+
+    def _dedupe(seq: list[str]) -> list[str]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for t in seq:
+            k = t.lower()
+            if k in seen:
+                continue
+            seen.add(k)
+            out.append(t)
+        return out
+
+    return {"a": _dedupe(anchors_a), "b": _dedupe(anchors_b)}
+
+
 def select_distinctive_lemmas(
     index_target: dict,
     index_other: dict,
@@ -292,19 +419,24 @@ def select_distinctive_lemmas(
 
     Отбор без жёсткого N:0: включаются строго уникальные (freq_other == 0),
     а также частотно-асимметричные леммы (относительная частота в документе
-    >= ratio раз выше, чем в другом, при freq >= min_freq). Ранжирование —
-    по относительной частоте (нормирует разный объём документов), затем по
-    абсолютной частоте и алфавиту. POS-маска совместимости (NOUN~ADJ) здесь
-    не применяется — только отсев шума и не-знаменательных частей речи.
+    >= ratio раз выше, чем в другом, при freq >= min_freq).
+
+    Ранжирование — по универсальному скору: log(1+freq) + бонус за немецкое
+    сложное существительное (Kompositum) - демоушн обрубков вёрстки (строгих
+    префиксов более частой леммы). Это не даёт коротким служебным/табличным
+    словам вытеснять длинные термины-композиты из ядра в overflow.
     """
     total_target = max(1, sum(len(v or []) for v in (index_target or {}).values()))
     total_other = max(1, sum(len(v or []) for v in (index_other or {}).values()))
+    fragments = _prefix_fragment_set(index_target)
     rows: list[dict] = []
     for lemma, occurrences in (index_target or {}).items():
         if not lemma or _is_noise_lemma(lemma):
             continue
+        pos = None
         if pos_by_lemma is not None:
-            if _pick_semantic_pos(pos_by_lemma.get(lemma) or [], lemma) is None:
+            pos = _pick_semantic_pos(pos_by_lemma.get(lemma) or [], lemma)
+            if pos is None:
                 continue
         freq_t = len(occurrences or [])
         freq_o = len((index_other or {}).get(lemma) or [])
@@ -316,15 +448,19 @@ def select_distinctive_lemmas(
             distinctive = bool(freq_t >= min_freq and rel_t >= ratio * rel_o)
         if not distinctive:
             continue
+        score = math.log1p(freq_t) + _compound_specificity(lemma, pos)
+        if lemma in fragments:
+            score -= 5.0
         rows.append({
             "lemma": lemma,
             "freq": freq_t,
             "freq_other": freq_o,
             "rel_freq": rel_t,
             "rel_freq_other": rel_o,
+            "score": score,
         })
     rows.sort(key=lambda row: (
-        -row["rel_freq"], -row["freq"], row["lemma"].lower(),
+        -row["score"], -row["rel_freq"], row["lemma"].lower(),
     ))
     if limit and limit > 0:
         return rows[:limit]
@@ -716,6 +852,9 @@ def _build_semantic_candidates(
     frequency_divergence = _collect_frequency_divergence(
         index_a, index_b, pos_map_a, pos_map_b,
     )
+    anchor_terms = _collect_anchor_terms(
+        index_a, index_b, pos_map_a, pos_map_b,
+    )
     return {
         "total_unique": len(diff["unique_A"]) + len(diff["unique_B"]),
         "llm_budget": 0,
@@ -724,6 +863,7 @@ def _build_semantic_candidates(
         "deferred_pool": [],
         "embedder_available": False,
         "frequency_divergence": frequency_divergence,
+        "anchor_terms": anchor_terms,
         "distinctive_a": distinctive_a,
         "distinctive_b": distinctive_b,
         "distinctive_overflow_a": overflow_a,

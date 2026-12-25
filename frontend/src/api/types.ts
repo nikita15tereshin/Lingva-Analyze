@@ -133,11 +133,33 @@ export interface ComparePayload {
   limit?: number
 }
 
+export interface FrequencyDivergenceItem {
+  side: 'A' | 'B'
+  lemma: string
+  pos?: string
+  freq_own: number
+  freq_other: number
+  ratio?: number | string
+}
+
+export interface FilteredPairItem {
+  type?: string
+  lemma_a?: string
+  lemma_b?: string
+  lemma?: string
+  relation_type?: string
+  country?: string
+  meaning?: string
+  comment?: string
+}
+
 export interface CompareResponse {
   run_id: string
   params_hash: string
   compare: CompareResultDto
   llm_items: LlmCompareItem[] | null
+  frequency_divergence?: FrequencyDivergenceItem[]
+  filtered_pairs?: FilteredPairItem[]
 }
 
 // --- Асинхронные задачи сравнения (POST /compare/jobs + polling) ---
