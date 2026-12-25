@@ -1,174 +1,157 @@
 # Lingva-Analyze
 
-Lingva-Analyze — сервис сравнительного анализа региональных вариантов немецкого языка (Германия, Австрия, Швейцария) на материале официально-деловых документов и устных выступлений. Проект автоматизирует полный цикл исследования: извлечение текста, морфологическую индексацию, поиск различий по матрице параметров (P1-P9), систематизацию результатов и подготовку данных для качественного анализа.
+A research-oriented document analysis system for comparative study of German regional variants (DE / AT / CH). It combines morphological indexing, a database-driven parameter matrix, database-grounded LLM comparison and a reproducible evaluation harness.
 
-## Основные возможности
+> **Status:** working research prototype. It is not a production-ready service; current limitations are listed below and detailed in [docs/limitations-and-roadmap.md](docs/limitations-and-roadmap.md).
 
-**Загрузка и парсинг.** Извлечение текста из `.txt`, `.pdf`, `.docx`. Для PDF используется PyMuPDF: текст извлекается по блокам, таблицы распознаются через `find_tables()` и сохраняются как структурированные данные.
+## Project Overview
 
-**Морфологическая индексация.** Токенизация и лемматизация через spaCy (`de_core_news_sm`). Поиск идёт по леммам, поэтому словоформы находятся по начальной форме: `musste`, `gemusst` попадают в выдачу по запросу `müssen`. Каждое вхождение сохраняется с координатами (документ, предложение, позиция).
+A linguist studying regional variation in official German-language documents needs to answer questions such as:
 
-**Матрица параметров (P1-P9).** Параметр описывается данными в БД, а не кодом, — новые критерии добавляются без изменения движка. Поддерживаемые типы запросов: набор лемм, два слова в одном предложении (KWIC-комбинация), регулярное выражение по словоформе, лексическая пара/тройка для замен одного концепта по странам, матчинг по региональному словарю, частотный диапазон. Пресеты: P1 нормативность, P2 пассив, P3 модальность, P4 интертекстуальность (ссылки на НПА, §, Art.), P5/P6 австрицизмы и гельветизмы, P8 лексические замены, P9 гендерные формы (-in), STAT-YEARS (частота цифр с отдельной подсветкой годов), FREQ-1-5 (слова с частотой до 5 раз).
+- which words are regional variants of the same concept (`Jänner` ↔ `Januar`, `Marille` ↔ `Aprikose`, `Bundesheer` ↔ `Bundeswehr`, `Velo` ↔ `Fahrrad`)?
+- which country-specific institutions or legal terms are functional equivalents (`Bundestag` ↔ `Nationalrat`, `Grundgesetz` ↔ `Bundesverfassung`)?
+- which words change meaning across countries (`Gymnasium`: secondary school in DE/AT, sports hall in CH)?
+- how are modality, gender forms, legal references and rare words distributed in the corpus (matrix parameters P1–P9, FREQ, STAT-YEARS)?
 
-**Сравнение двух документов (DE / AT / CH).** Словарь-независимый двухшаговый LLM-контур: **Discovery** (по дистинктивным терминам ищет пары и регионализмы) → **Grounding** (отсекает галлюцинации по реальному индексу БД; для регионализмов требует частоту во втором документе `freq_other == 0`) → **Verification** (по реальным контекстам подтверждает/отклоняет пары и регионализмы, отсекает NER-шум: имена, партии, СМИ, топонимы). Вызовы LLM идут при `temperature=0.0`; пары с различием только по регистру отбрасываются; подтверждённая лемма не дублируется в паре и регионализмах. Орфография `ß ↔ ss` считается детерминированно и **только при участии CH** (или если страна не указана). Справочники БД остаются опциональным накопителем подтверждённых находок.
+The system ingests `.txt`, `.pdf` and `.docx` documents, builds a relational lexical index with sentence/page coordinates, runs either a parameter matrix or a document-to-document comparison, and exports findings (CSV/XLSX) for qualitative analysis. The final dissertation-level interpretation stays with the researcher; the system finds and structures evidence.
 
-**P7 семантические сдвиги (гибридный дисамбигуатор).** Для слов, значащих разное в разных странах (например, `Gymnasium`), действует трёхуровневая схема: сначала collocation-правила разрешают однозначные случаи, затем векторная близость (эмбеддинги spaCy) сравнивает контекст с эталонными примерами значений, и только остаток спорных попаданий одним пакетным запросом уходит в LLM. Основной объём размечается кодом, токены экономятся; каждое решение помечено уровнем уверенности (rule / vector / llm).
+## Engineering Challenge
 
-**Региональные словари.** Модуль `src/dictionaries/` парсит 15 глоссариев DE/AT/CH (спецслужбы, полиция, юстиция, безопасность) через HTTP, headless-браузер (Camoufox/Playwright для JS-сайтов вроде termdat) и PDF-загрузки. Данные попадают в staging-таблицу с валидацией (для австрийского полицейского глоссария — отсев германизмов); подтверждение записей — вручную из UI или эндпоинтом approve. Обновление всех источников — одной кнопкой «Обновить словари».
+- **Real documents are messy.** Multi-page PDFs contain running headers, page numbers, table-of-contents dot leaders, hyphenated line breaks and tables; all of it has to be cleaned before NLP or it pollutes the vocabulary.
+- **Morphology matters.** Searching by surface form misses `gemusst`/`musste` when the researcher asks for `müssen`; at the same time exact surface forms must be preserved for suffix analysis (`-in` / `-innen`) and highlighting.
+- **Context must be recoverable.** A hit is only useful if it can be traced back to the sentence and page where it occurred, in the original wording.
+- **Lexical equivalence is not dictionary lookup.** Seeded dictionaries cover only what is already known; a dictionary-independent search is needed, but an LLM cannot be trusted as the only source of truth.
+- **LLMs hallucinate.** An LLM asked to find pairs can propose terms that do not exist in either document or invent equivalents between unrelated words.
+- **LLM costs grow with input.** Sending whole documents (tens of pages each) into prompts is unbounded and noisy; candidate selection has to be bounded and explainable.
+- **Quality must be measurable.** Without a labelled dataset and a stage-by-stage funnel, "the comparison looks better" is not an engineering statement.
 
-**Количественный и качественный вывод.** По каждому параметру: сводная pivot-таблица (страна x документ x число попаданий) и список хитов с полным предложением и подсветкой найденного слова. Экспорт: CSV по параметру, общий CSV и XLSX-книга (лист статистики + лист всех вхождений) для дальнейшей работы.
+## Key Technical Decisions
 
-**LLM-слой.** Качественный разбор (структура документа, тональность, угрозы, метафоры) и дисамбигуация P7. Провайдер и ключ настраиваются в разделе «Настройки» SPA (или на legacy-вкладке Streamlit): выбор из списка (TokenRouter, OpenAI, Anthropic, DeepSeek, Groq, OpenRouter, локальная Ollama, Custom), ввод ключа со скрытием символов. Ключ хранится на сервере, во фронтенд возвращается только маска. Тот же слой обслуживает сравнение документов (Discovery → Grounding → Verification, `temperature=0.0`).
+1. **Relational lexical index** — occurrences (`token_id`, `sentence_id`, `position`, `word_form`) are stored in a normalized schema instead of JSON/in-memory maps. Queries, contexts and frequency statistics are SQL; the index is rebuilt from the database on demand. → [ADR-0001](docs/adr/0001-relational-lexical-index.md)
+2. **Discovery → Grounding → Verification** — the LLM proposes pairs and regionalisms; grounding resolves every term against the real document index and drops non-existent ones; deterministic filters and a batched verification step (real contexts, `temperature=0.0`) confirm or reject. → [ADR-0002](docs/adr/0002-llm-discovery-grounding-verification.md)
+3. **Adaptive candidate selection** — distinctive lemmas are chosen by frequency asymmetry (unique or ≥5× relative frequency), ranked with a compound-noun bonus, and capped adaptively (`clamp(290·(n/5000)^0.3, 120, 600)` per side) with overflow, rare-term and anchor layers. → [ADR-0003](docs/adr/0003-adaptive-candidate-selection.md)
+4. **Deterministic orthographic filtering** — `ß ↔ ss` pairs are detected on surface forms without an LLM and gated by Swiss participation, so they neither consume LLM budget nor produce false positives for DE ↔ AT. → [ADR-0004](docs/adr/0004-deterministic-orthographic-filtering.md)
+5. **Database-driven query matrix** — parameter definitions (markers, query type, overrides) live in the database; the engine dispatches on one of 8 query types, so new parameters are data, not code. → [ADR-0005](docs/adr/0005-database-driven-query-matrix.md)
 
-## Технологический стек
+Additional decisions: hybrid P7 semantic-shift detection (rules → spaCy vectors → batched LLM, [ADR-0006](docs/adr/0006-hybrid-semantic-shift-detection.md)) and documented architecture evolution/legacy components ([ADR-0007](docs/adr/0007-architecture-evolution-and-legacy-components.md)).
 
-* **Backend:** FastAPI, Python 3.11+; раздача SPA-сборки (`StaticFiles` + SPA-fallback на `index.html`).
-* **Frontend (SPA):** Vue 3, Vite, TypeScript, Tailwind CSS v4, vue-router, Pinia, axios, ECharts (`vue-echarts`), `splitpanes`, `diff-match-patch`, `@tanstack/vue-table`, `vue-sonner`, `lucide-vue-next`.
-* **База данных:** PostgreSQL, SQLAlchemy, Alembic (миграции).
-* **NLP/ML:** spaCy (включая spaCy-векторы для дисамбигуации P7), OpenAI-совместимый API. Векторный скоринг `bge-m3` / `sentence-transformers` не используется.
-* **Парсинг:** PyMuPDF, python-docx, BeautifulSoup, Playwright/Camoufox.
-* **Экспорт:** pandas, XlsxWriter.
-* **Streamlit:** `src/ui/app.py` — legacy-интерфейс; в ветке `feat/vue-vite-ui` оставлен как fallback до финальной ручной проверки SPA в браузере.
+## Architecture at a Glance
 
-## Структура проекта
-
+```mermaid
+flowchart LR
+    User["Researcher"] --> SPA["Vue 3 SPA"]
+    SPA -->|"/api/v1"| API["FastAPI"]
+    API --> Ingest["Ingestion + spaCy NLP"]
+    API --> Matrix["Matrix engine<br/>P1-P9, FREQ, STAT-YEARS"]
+    API --> Compare["Compare engine<br/>candidates + deterministic layers"]
+    API --> Dicts["Dictionary subsystem"]
+    API --> LLM["LLM layer"]
+    Ingest --> DB[("PostgreSQL / SQLite")]
+    Matrix --> DB
+    Compare --> DB
+    Compare --> LLM
+    Dicts --> DB
+    LLM -->|"Discovery / Verification"| Compare
+    API --> Export["CSV / XLSX export"]
 ```
-src/api/           FastAPI: /api/v1 (SPA), legacy-руты в корне, кэш сравнений (cache.py), раздача frontend/dist
-src/ui/            Streamlit-интерфейс (legacy-fallback на время приёмки SPA)
-frontend/          Vue 3 + Vite SPA (views: Documents, Compare, Dashboard, Matrix, Dictionaries, Settings)
-src/nlp/           Обработка текста spaCy, построение индекса
-src/parser/        Извлечение текста и таблиц из txt/pdf/docx
-src/db/            Модели, CRUD, миграции Alembic, сид словарей
-src/query/         Движок матрицы параметров, словарь-независимое сравнение, экспорт CSV/XLSX
-src/analysis/      Discovery → Grounding → Verification, контексты, дисамбигуатор P7, настройки LLM
-src/dictionaries/  Парсеры глоссариев DE/AT/CH, синхронизация, валидация
-scripts/           eval_discovery.py (автозамер контура сравнения), e2e_eval.py (legacy), cleanup_bad_tokens.py
-tests/             pytest-набор (движок, API, парсеры, словари, семантика, discovery)
-```
 
-## Установка и запуск
+Flow: upload → text extraction → spaCy → relational index → candidate selection → LLM Discovery → Grounding → Verification → review/export.
 
-**1. Зависимости и модель spaCy**
+Full context, container and component views, data flow and trade-offs: [docs/architecture.md](docs/architecture.md). Diagrams: [system-context](docs/diagrams/system-context.mmd), [architecture](docs/diagrams/architecture.mmd), [ingestion-flow](docs/diagrams/ingestion-flow.mmd), [llm-comparison-flow](docs/diagrams/llm-comparison-flow.mmd), [data-model](docs/diagrams/data-model.mmd).
+
+## Technology Stack
+
+| Area | Technologies (in use) |
+|---|---|
+| **Backend** | Python, FastAPI, SQLAlchemy, Alembic, uvicorn |
+| **Frontend** | Vue 3, Vite, TypeScript, Pinia, axios, Tailwind CSS v4, ECharts (`vue-echarts`), `vue-router`, `vue-sonner`, `lucide-vue-next`, `splitpanes`, `diff-match-patch`, `@tanstack/vue-table` |
+| **NLP** | spaCy, `de_core_news_sm` (model switchable via `SPACY_MODEL`) |
+| **Database** | PostgreSQL (target), SQLite (tests/evaluation) |
+| **LLM** | OpenAI-compatible API (`openai` SDK); providers: TokenRouter, OpenAI, Anthropic, DeepSeek, Groq, OpenRouter, local Ollama, Custom |
+| **Document processing** | PyMuPDF (PDF text + tables), python-docx, BeautifulSoup, Playwright/Camoufox (glossary sites) |
+| **Testing & evaluation** | pytest, `scripts/eval_discovery.py`, labelled datasets in `data/eval/` |
+| **Legacy (not in current main path)** | Streamlit UI (`src/ui/app.py`), embedder ranker (`src/analysis/regional_synonyms.py`, `bge-m3` not installed) |
+
+## Evaluation Results
+
+The comparison contour is evaluated by `scripts/eval_discovery.py` on two labelled DE ↔ AT datasets (29 + 10 and 15 + 10 cases) with a stage-by-stage funnel: Distinctive Recall → Discovery Recall → Grounded Recall → Verification P/R/F1, plus FN loss stages and `hard_negatives_passed`. Details: [docs/evaluation.md](docs/evaluation.md).
+
+The numbers below are **Reported** — recorded by the project's earlier evaluation runs and stored in `docs/eval_discovery_v5*.json`. They were **not independently re-run** for this documentation:
+
+| Dataset | Precision | Recall | F1 | Hard negatives passed |
+|---|---:|---:|---:|---:|
+| Synthetic (v5 contour) | 1.0000 | 0.8621 | 0.9259 | 0 |
+| Realistic (v5 contour) | 0.7333 | 0.7333 | 0.7333 | 0 |
+| Live DE ↔ AT pair (manual acceptance) | — | — | 0.90 (9/10 pairs) | — |
+
+Current workspace check (Measured during this documentation pass): `pytest tests/ -q` → 263 passed; `npm --prefix frontend run build` (strict `vue-tsc`) → success. Live LLM metrics depend on the configured provider and are not reproduced here.
+
+## Current Limitations
+
+- **In-memory state:** comparison cache (`run_id`, TTL 30 min, LRU 50), compare jobs and upload task statuses live in process memory — lost on restart and not shared across workers. See [limitations §1.1](docs/limitations-and-roadmap.md#11-architecture).
+- **No CI/CD and no application container:** tests and `npm run build` are run manually; `docker-compose.yml` provides only PostgreSQL. See [limitations §1.3](docs/limitations-and-roadmap.md#13-infrastructure).
+- **PostgreSQL path not fully validated in the live environment:** tests and evaluation use SQLite; live PostgreSQL migrations were not re-verified in this documentation pass.
+- **spaCy lemmatization gaps:** `de_core_news_sm` does not lemmatize some German plurals (`Spitäler`, `Erdäpfel`), which removes a few realistic gold pairs at the candidate stage; `de_core_news_lg` is supported via `SPACY_MODEL`.
+- **Legacy components remain:** Streamlit fallback UI, the old embedder ranker (`regional_synonyms.py`), the prototype in-memory indexer and several legacy API routes. They are not part of the current main path (see [ADR-0007](docs/adr/0007-architecture-evolution-and-legacy-components.md)).
+- **No performance/cost measurements:** there is no token accounting in LLM calls and no benchmark for a 100-page scenario; the methodology is defined, numbers are Unknown ([evaluation §6](docs/evaluation.md#6-unit-economics-methodology)).
+- **No OCR:** scanned PDFs produce no text.
+
+## Quick Start
 
 ```bash
+# 1. Dependencies (spaCy de_core_news_sm wheel is included in requirements)
 pip install -r requirements.txt
-```
-Модель spaCy `de_core_news_sm` ставится из `requirements.txt` (wheel); переключатель модели — переменная окружения `SPACY_MODEL`.
 
-**2. Переменные окружения (.env)**
+# 2. Environment (.env): DATABASE_URL, SPACY_MODEL (optional), LLM_API_KEY (optional)
 
-```
-DATABASE_URL=postgresql://user:password@localhost:5432/lingva
-SPACY_MODEL=de_core_news_sm   # модель spaCy (ставится из requirements.txt)
-LLM_API_KEY=            # опционально: можно задать позже через вкладку LLM
-LLM_PROVIDER=           # опционально: провайдер по умолчанию
-```
+# 3. Database
+docker-compose up -d              # PostgreSQL
+alembic upgrade head
 
-Ключи LLM в коде не хранятся; при пустом значении эндпоинты LLM возвращают понятную ошибку вместо падения.
+# 4. Initial data
+python src/db/seed_dictionary.py                              # regional seed words
+curl -X POST http://localhost:8000/api/v1/parameters/seed     # matrix presets
 
-**3. База данных и миграции**
+# 5. Run
+uvicorn src.api.main:app --reload                              # API :8000
+cd frontend && npm install && npm run dev                      # SPA :5173 (proxy /api -> :8000)
+# or production-style single server:
+cd frontend && npm run build && cd .. && uvicorn src.api.main:app   # SPA + API on :8000
 
-```bash
-docker-compose up -d          # PostgreSQL
-alembic upgrade head          # схема, включая semantic_shifts и словари
-```
-
-**4. Инициальные данные**
-
-```bash
-python src/db/seed_dictionary.py   # стартовые австрицизмы/гельветизмы
-curl -X POST http://localhost:8000/api/v1/parameters/seed   # пресеты P1-P9, STAT-YEARS, FREQ-1-5
-```
-Legacy-рут `POST /parameters/seed` также продолжает работать.
-
-**5. Запуск компонентов**
-
-*Режим разработки (SPA + hot reload):*
-
-```bash
-uvicorn src.api.main:app --reload          # API на :8000
-cd frontend && npm install && npm run dev  # SPA на http://localhost:5173, proxy '/api' -> :8000
-```
-
-*Режим сборки (единый сервер):*
-
-```bash
-cd frontend && npm install && npm run build   # -> frontend/dist
-uvicorn src.api.main:app                       # http://localhost:8000 отдаёт SPA + API
-```
-
-FastAPI автоматически подключает раздачу `frontend/dist` (статика + SPA-fallback на `index.html` для клиентских маршрутов), если каталог сборки существует; `/api*` и legacy-пути fallback не перехватывает. Если сборки нет — API работает как раньше, SPA-маршруты не регистрируются.
-
-*Streamlit (legacy-fallback в ветке до финальной проверки SPA):* `streamlit run src/ui/app.py`
-
-## Evaluation (DE ↔ AT)
-
-Качество контура сравнения проверяется воспроизводимым скриптом `scripts/eval_discovery.py` на изолированной SQLite по двум датасетам из `data/eval/`:
-
-* `synthetic.json` — 29 позитивных пар + 10 hard-negatives (DE ↔ AT, короткие кейсы);
-* `realistic.json` — 15 позитивных пар + 10 hard-negatives (два непараллельных административных отчёта, словоформы/плюрали).
-
-Метрики — строгое совпадение множества лемм (case-insensitive) по шагам: Distinctive Recall → Discovery Recall → Grounded Recall → Verification P/R/F1; отдельно считаются `hard_negatives_passed` и стадии потерь FN.
-
-| Метрика | Baseline `0c1de1d` (старый контур, limit=5) | Честный `v5` (Discovery → Grounding → Verification) |
-| :--- | :--- | :--- |
-| synthetic — Precision | 1.0000 | **1.0000** |
-| synthetic — Recall | 0.1379 | **0.8621** |
-| synthetic — F1 | 0.2424 | **0.9259** |
-| synthetic — `hard_negatives_passed` | — | **0** |
-| realistic — Precision | 0.6667 | **0.7333** |
-| realistic — Recall | 0.1333 | **0.7333** |
-| realistic — F1 | 0.2222 | **0.7333** |
-| realistic — `hard_negatives_passed` | — | **0** |
-
-Ручная приёмка DE ↔ AT (живая пара документов): 9/10 пар, F1 0.90, 0 ложной орфографии (гейт `ß ↔ ss` отключён для DE ↔ AT).
-
-Запуск:
-```bash
-# Датасеты + живая пара DE ↔ CH (docs 19 ↔ 20)
-./venv/bin/python scripts/eval_discovery.py --dataset all --live-docs 19 20 --json-out docs/eval_discovery_v5.json
-
-# Только живая пара DE ↔ AT (docs 8 ↔ 9)
-./venv/bin/python scripts/eval_discovery.py --skip-datasets --live-docs 8 9 --json-out docs/eval_discovery_v5_de_at.json
-```
-
-## Веб-интерфейс (Vue 3 + Vite SPA, `/api/v1`)
-
-SPA работает только через `/api/v1/*`; legacy-руты в корне (`/upload`, `/export/*`, `/dictionary/*` и т.п.) SPA не использует и они остаются рабочими для старых клиентов.
-
-* **Documents** (`/`) — реестр (`display_name = title or filename`), drag-and-drop загрузка PDF/DOCX/TXT с поллингом `/api/v1/status/{task_id}`, правка метаданных (`PATCH`, 409 на занятый `external_code`), удаление, KWIC-панель (`/api/v1/documents/{id}/kwic`).
-* **Compare** (`/compare`) — выбор A/B, опциональный LLM-контур и лимит терминов; `Splitpanes` с контекстами A/B и панелью находок (3 вкладки: Пары A↔B, Орфография ß↔ss, Регионализмы), подсветка через `highlightSegments`/`diff-match-patch` (без `v-html`), сохранение в словарь с гейтом `REGION_REVIEW_FLAG`.
-  * `POST /api/v1/compare` кэширует результат под `run_id` (in-memory, TTL 30 мин, LRU 50); `GET /api/v1/compare/{run_id}/export.xlsx` строит XLSX из кэша без повторного LLM-вызова.
-* **Dashboard** (`/dashboard`) — KPI, счётчики словарей, ECharts-график попаданий по странам, сортируемая таблица документов (`@tanstack/vue-table`).
-* **Matrix P1–P9** (`/matrix`) — выбор/запуск параметра и всей матрицы (`POST /api/v1/run/{code}`), статистика (`GET /api/v1/statistics/{code}`), фасетные фильтры хитов, очередь P7 и `POST /api/v1/disambiguate/{code}`, создание своего параметра (`POST /api/v1/parameters`), экспорт CSV/XLSX (`/api/v1/export/*`).
-* **Dictionaries** (`/dictionaries`) — счётчики, поиск и ручное добавление регионализмов/лексических пар, вкладка semantic shifts.
-* **Settings** (`/settings`) — провайдер/модель/ключ LLM (`GET/POST /api/v1/llm/settings`, ключ возвращается только маской).
-
-Типы API перегенерируются из `/openapi.json`: `cd frontend && npm run gen:api`.
-
-## Типовой рабочий процесс
-
-1. «Документы»: загрузить файлы, указать/поправить страну (DE/AT/CH) и метаданные, дождаться индексации.
-2. «Сравнение»: выбрать 2 документа и запустить сравнение (опционально LLM-контур Discovery → Grounding → Verification); результат — 3 вкладки; сохранить подтверждённые находки в справочники БД и выгрузить 5-листовой XLSX-отчёт (Сводка, Найденные пары, Орфография, Регионализмы, Общая и уникальная лексика).
-3. «Матрица P1–P9»: прогнать параметр или всю матрицу, отфильтровать хиты, для P7 разобрать спорные через LLM, выгрузить CSV/XLSX.
-4. «Словари» и «Настройки»: вести регионализмы/пары/омонимы, задать провайдера и ключ LLM.
-5. Дашборд — сводка по корпусу, словарям и прогнанным параметрам.
-
-## Статус и известные ограничения
-
-* Пункт 4.3 ТЗ (собственно сравнительный анализ) выполняется автором вне системы на основе экспортированных данных.
-* Список слов для P7 и часть пар для P8 заполняются вручную по мере пополнения матрицы параметров.
-* Селекторы парсеров словарей могут требовать подстройки под вёрстку сайтов; ошибки конкретного источника видны в таблице статуса обновления.
-* SPA работает через `/api/v1/*`. Legacy Streamlit `src/ui/app.py` обращается к слоям БД/NLP напрямую и оставлен в ветке `feat/vue-vite-ui` как fallback до финальной ручной приёмки SPA в браузере (после неё UI можно удалить). Legacy-руты в корне (`src/api/main.py`) также сохранены для обратной совместимости.
-* `POST /api/compare` (legacy) по-прежнему возвращает только кандидат-слой `compare_documents`; полный контур Discovery/Grounding/Verification и экспорт сравнения доступны в `/api/v1/compare` + `/api/v1/compare/{run_id}/export.xlsx` (из кэша `run_id`).
-* Кэш сравнений `run_id` — in-memory процесса (TTL 30 мин, LRU 50): после рестарта или при нескольких воркерах результат нужно получить повторным `POST /api/v1/compare`.
-* Раздача SPA (`frontend/dist`) подключается FastAPI автоматически только при наличии каталога сборки; SPA-fallback не перехватывает `/api*` и legacy-пути.
-* `de_core_news_sm` не лемматизирует часть плюральных форм (`Spitäler`, `Stiegenhäuser`, `Erdäpfel` и т.п.): в `realistic` 4 пары уходят в `not_in_distinctive` и учитываются как плюральные FP; при необходимости — переход на `de_core_news_lg` через `SPACY_MODEL`.
-
-## Тесты
-
-```bash
+# Tests
 python -m pytest tests/ -q
 ```
 
-Проверка SPA-сборки (нужен Node.js): `cd frontend && npm run build`.
+`run_all.sh` starts migrations, seed, FastAPI and the legacy Streamlit UI (`src/ui/app.py`) with SQLite fallback.
+
+## Repository Structure
+
+```
+src/api/           FastAPI (/api/v1), legacy routes, SPA hosting, in-memory cache/jobs
+src/parser/        Text extraction and normalization (TXT/PDF/DOCX)
+src/nlp/           spaCy processing and sanitization
+src/db/            Models, CRUD, Alembic migrations, dictionary seed
+src/query/         Matrix engine, comparison candidate engine, export (CSV/XLSX)
+src/analysis/      LLM pipeline (Discovery/Grounding/Verification), P7, LLM filter, LLM settings
+src/dictionaries/  Glossary parsers, validation, sync
+src/services/      Document processing pipeline
+frontend/          Vue 3 + Vite SPA
+scripts/           eval_discovery.py (current eval), e2e_eval.py (legacy), eval_gold01.py
+tests/             pytest suite
+docs/              Architecture, data model, evaluation, limitations/roadmap, ADRs, diagrams
+data/eval/         Labelled DE/AT datasets (synthetic, realistic)
+```
+
+## Documentation Navigation
+
+| Document | Contents |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | System context, containers, components, data flow, trade-offs, current vs. legacy |
+| [docs/data-model.md](docs/data-model.md) | ER model, entities, indexes, storage rules, data lifecycle |
+| [docs/evaluation.md](docs/evaluation.md) | Datasets, metrics, FN funnel, reported results, unit-economics methodology |
+| [docs/limitations-and-roadmap.md](docs/limitations-and-roadmap.md) | Categorized limitations, technical debt, Must/Should/Could roadmap |
+| [docs/adr/](docs/adr/) | Architecture Decision Records 0001–0007 |
+| [docs/diagrams/](docs/diagrams/) | Mermaid sources (context, architecture, ER, ingestion, LLM comparison) |
+| [AUDIT.md](AUDIT.md) | Historical project audit (Russian; kept for history) |
+
+
