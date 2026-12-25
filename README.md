@@ -2,6 +2,8 @@
 
 A research-oriented document analysis system for comparative study of German regional variants (DE / AT / CH). It combines morphological indexing, a database-driven parameter matrix, database-grounded LLM comparison and a reproducible evaluation harness.
 
+Data-set links: https://drive.google.com/drive/folders/1BZdFKcd_DZKvwAErrmcvpS9Fjz5Hjbz0?usp=sharing
+
 > **Status:** working research prototype. It is not a production-ready service; current limitations are listed below and detailed in [docs/limitations-and-roadmap.md](docs/limitations-and-roadmap.md).
 
 ## Project Overview
