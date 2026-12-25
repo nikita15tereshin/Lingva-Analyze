@@ -1,0 +1,44 @@
+{
+  "name": "frontend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc -b && vite build",
+    "preview": "vite preview",
+    "gen:api": "openapi-typescript http://localhost:8000/openapi.json -o src/api/schema.d.ts"
+  },
+  "dependencies": {
+    "@tanstack/vue-table": "^9.3.7",
+    "@vueuse/core": "^15.1.0",
+    "axios": "^1.23.0",
+    "diff-match-patch": "^1.0.5",
+    "echarts": "^6.1.0",
+    "lucide-vue-next": "^1.0.0",
+    "pinia": "^4.1.1",
+    "splitpanes": "^4.1.2",
+    "vue": "^3.5.48",
+    "vue-echarts": "^8.4.0",
+    "vue-router": "^5.7.6",
+    "vue-sonner": "^2.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/diff-match-patch": "^1.0.36",
+    "@types/node": "^26.6.12",
+    "@vitejs/devtools": "^0.9.2",
+    "@vitejs/devtools-rolldown": "^0.9.2",
+    "@vitejs/devtools-vite": "^0.9.2",
+    "@vitejs/devtools-vitest": "^0.9.2",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "@vitest/ui": "^5.1.2",
+    "@vue/tsconfig": "^0.9.1",
+    "openapi-typescript": "^7.13.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.3"
+  }
+}

@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+/* Дизайн-токены: светлый нейтральный каркас, 1px hairline, один спокойный акцент */
+@theme {
+  --color-hairline: #e2e8f0;
+  --color-accent: #0f172a;
+  --color-accent-hover: #1e293b;
+}
+
+/* splitpanes: разделитель панелей в тон светлой теме */
+.splitpanes__splitter {
+  background-color: #e2e8f0;
+  position: relative;
+}
+
+.splitpanes__splitter:hover {
+  background-color: #94a3b8;
+}
+
+/* Длинные немецкие композиты: перенос только на токенах/контекстах (не в шапках) */
+.wrap-anywhere {
+  overflow-wrap: anywhere;
+}
+
+/* Плейсхолдеры в тон slate-500 (контраст AA на белом) */
+input::placeholder,
+textarea::placeholder {
+  color: #64748b;
+}
+
+/* Таблицы данных: цифры выровнены по разрядам */
+table {
+  font-variant-numeric: tabular-nums;
+}

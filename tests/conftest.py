@@ -4,7 +4,7 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 # Значения по умолчанию для тестов; реальные значения задаются через переменные окружения.
-os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ.setdefault("LLM_API_KEY", "test-key-not-real")
 
 # Если spaCy не установлен (например, в легковесном CI), подменяем модуль заглушкой,

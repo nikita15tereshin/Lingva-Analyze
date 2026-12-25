@@ -1,6 +1,74 @@
-from openai import OpenAI
+import os
+import time
+
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    InternalServerError,
+    OpenAI,
+    RateLimitError,
+)
 
 from src.analysis.settings import load_raw
+
+# Таймаут одного LLM-запроса (сек): env LLM_TIMEOUT переопределяет дефолт.
+DEFAULT_LLM_TIMEOUT = 60.0
+LLM_TIMEOUT_ENV = "LLM_TIMEOUT"
+# Паузы перед ретраями транзиентных ошибок API: до 2 ретраев (1s, 3s).
+RETRY_BACKOFFS: tuple[float, ...] = (1.0, 3.0)
+
+
+def _resolve_timeout(timeout: float | None) -> float:
+    """Таймаут LLM-вызова: явный аргумент -> env LLM_TIMEOUT -> 60 сек."""
+    if timeout is not None:
+        try:
+            value = float(timeout)
+            if value > 0:
+                return value
+        except (TypeError, ValueError):
+            pass
+    raw = (os.getenv(LLM_TIMEOUT_ENV) or "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+    return DEFAULT_LLM_TIMEOUT
+
+
+def _transient_reason(exc: BaseException) -> tuple[bool, str]:
+    """Транзиентна ли ошибка LLM-вызова и короткая причина для UI/логов.
+
+    Транзиентные: 429/rate limit, таймаут, 5xx/обрыв соединения — их имеет смысл
+    повторить. Остальные (400/401/невалидный запрос) ретраить бессмысленно.
+    """
+    status = getattr(exc, "status_code", None)
+    if not isinstance(status, int):
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(status, int):
+        if status == 429:
+            return True, "429 rate limit"
+        if status >= 500:
+            return True, f"HTTP {status}"
+    if isinstance(exc, (APITimeoutError, TimeoutError)):
+        return True, "timeout"
+    if isinstance(exc, RateLimitError):
+        return True, "429 rate limit"
+    if isinstance(exc, InternalServerError):
+        return True, "HTTP 5xx"
+    if isinstance(exc, APIConnectionError):
+        return True, "connection error"
+    text = str(exc).lower()
+    if "rate limit" in text or "too many requests" in text or "429" in text:
+        return True, "429 rate limit"
+    if "timeout" in text or "timed out" in text:
+        return True, "timeout"
+    for code in ("500", "502", "503", "504"):
+        if code in text:
+            return True, f"HTTP {code}"
+    return False, ""
 
 
 def _client_and_model() -> tuple[OpenAI, str]:
@@ -71,29 +139,57 @@ def analyze_semantic_context_stream(word: str, sentence: str, expected_region: s
         yield f"\n\nОшибка при обращении к нейросети: {str(e)}"
 
 
-def complete_once(prompt: str, temperature: float = 0.1) -> str:
+def complete_once(
+    prompt: str,
+    temperature: float = 0.1,
+    on_retry=None,
+    timeout: float | None = None,
+) -> str:
     """Одиночный (не потоковый) запрос к настроенному провайдеру.
 
     Используется гибридным классификатором P7: спорные случаи уходят в LLM
     одним пакетом, ответ нужен целиком для разбора построчных вердиктов.
     temperature по умолчанию 0.1; новый контур Discovery/Verification передаёт
     temperature=0.0 для воспроизводимости выдачи.
+
+    timeout — таймаут одного запроса в секундах (по умолчанию env LLM_TIMEOUT
+    или 60.0). До 2 ретраев с паузами 1s / 3s на транзиентные ошибки API
+    (429/rate limit, timeout, 5xx). Перед паузой вызывается
+    on_retry(attempt, max_attempts, wait_sec, reason), если он передан:
+    attempt — номер только что упавшей попытки (1..max_attempts-1),
+    max_attempts — всего попыток (1 + число ретраев).
     """
     settings = load_raw()
     if not settings["api_key"]:
         raise RuntimeError(_not_configured_message())
     client, model = _client_and_model()
-    response = client.chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "system",
-             "content": "You are an intelligent linguistic assistant. "
-                        "Follow the required output format exactly."},
-            {"role": "user", "content": prompt},
-        ],
-        temperature=temperature,
-    )
-    return response.choices[0].message.content or ""
+    request_timeout = _resolve_timeout(timeout)
+    max_attempts = len(RETRY_BACKOFFS) + 1
+    last_error: BaseException | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system",
+                     "content": "You are an intelligent linguistic assistant. "
+                                "Follow the required output format exactly."},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=temperature,
+                timeout=request_timeout,
+            )
+            return response.choices[0].message.content or ""
+        except Exception as exc:  # noqa: BLE001 — транзиентность классифицируем ниже
+            transient, reason = _transient_reason(exc)
+            if not transient or attempt >= max_attempts:
+                raise
+            wait_sec = RETRY_BACKOFFS[attempt - 1]
+            last_error = exc
+            if on_retry is not None:
+                on_retry(attempt, max_attempts, wait_sec, reason)
+            time.sleep(wait_sec)
+    raise last_error if last_error is not None else RuntimeError("LLM request failed")
 
 
 def analyze_matrix_parameter_stream(parameter_code: str, max_examples: int = 40):

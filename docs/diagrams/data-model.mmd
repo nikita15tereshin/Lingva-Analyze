@@ -1,0 +1,114 @@
+erDiagram
+    DOCUMENTS ||--o{ SENTENCES : "contains"
+    DOCUMENTS ||--o{ HITS : "produces"
+    SENTENCES ||--o{ LEXICAL_INDEX : "has occurrences"
+    TOKENS ||--o{ LEXICAL_INDEX : "appears in"
+    QUERY_PARAMETERS ||--o{ HITS : "matched by"
+    SENTENCES ||--o{ HITS : "optional context"
+
+    DOCUMENTS {
+        int id PK
+        string filename
+        string external_code UK
+        string country "DE/AT/CH"
+        string doc_type
+        string title
+        int year
+        string language
+        datetime created_at
+    }
+    SENTENCES {
+        int id PK
+        int document_id FK
+        int sentence_number
+        text text
+        int page "PDF page or NULL"
+    }
+    TOKENS {
+        int id PK
+        string lemma
+        string pos "UD POS or _"
+    }
+    LEXICAL_INDEX {
+        int id PK
+        int token_id FK
+        int sentence_id FK
+        int position "word position, PUNCT skipped"
+        string word_form
+    }
+    QUERY_PARAMETERS {
+        int id PK
+        string code UK
+        string name
+        string query_type
+        text markers "JSON"
+        int max_frequency
+        int enabled
+        string comment
+    }
+    HITS {
+        int id PK
+        int parameter_id FK
+        int document_id FK
+        int sentence_id FK "nullable (FREQ has none)"
+        string matched_marker
+        string word_form
+        string resolution
+        datetime run_ts
+    }
+    COMPARISON_RESULTS {
+        int id PK
+        string lemma_a
+        string lemma_b
+        float confidence
+        text llm_comment
+    }
+    REGIONAL_DICTIONARY {
+        int id PK
+        string lemma
+        string region "AT/CH"
+        string standard_de
+    }
+    LEXICAL_PAIRS {
+        int id PK
+        string concept
+        string de_word
+        string at_word
+        string ch_word
+        string note
+    }
+    SEMANTIC_SHIFTS {
+        int id PK
+        string word
+        string concept
+        string country "DE/AT/CH"
+        string meaning
+        text collocations "JSON"
+        text examples "JSON"
+        string note
+    }
+    DICTIONARY_SOURCES {
+        int id PK
+        string key UK
+        string title
+        string url
+        string region
+        string extraction
+        int headless
+        int enabled
+        string validate
+        datetime last_sync_at
+        string last_status
+        text last_error
+        int entry_count
+    }
+    DICTIONARY_ENTRIES {
+        int id PK
+        string term
+        text definition
+        string region
+        string source_key
+        string status "pending/approved/rejected_*"
+        string note
+        datetime created_at
+    }

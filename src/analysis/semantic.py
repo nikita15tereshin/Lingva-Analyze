@@ -9,7 +9,7 @@ resolution: rule / llm_pending / llm.
 в одной стране + список колокаций-маркеров этого значения.
 
 Третьей линией (между правилами и LLM) работает векторный дисамбигатор на
-эмбеддингах spaCy (de_core_news_sm): каждое значение слова описывается
+эмбеддингах spaCy (модель из SPACY_MODEL): каждое значение слова описывается
 эталонными предложениями, спорное вхождение сравнивается с эталонами по
 косинусной близости. Уверенные совпадения закрываются кодом (resolution =
 vector), в LLM уходит только то, где векторы тоже не уверены. Отключается
@@ -18,10 +18,18 @@ vector), в LLM уходит только то, где векторы тоже �
 
 import json
 import os
+from pathlib import Path
 
+from dotenv import load_dotenv
 from sqlalchemy.orm import Session
 
 from src.db.models import Document, Hit, QueryParameter, SemanticShift, Sentence
+
+# SPACY_MODEL читаем после загрузки .env, чтобы модель не зависела от порядка
+# импортов (тот же приём, что в src/nlp/processor.py).
+_ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
+if _ENV_PATH.is_file():
+    load_dotenv(_ENV_PATH, override=False)
 
 VECTOR_HIGH = 0.45   # ниже порога уверенности не опускаемся
 VECTOR_MARGIN = 0.10  # отрыв лучшего эталона от второго должен быть заметным
@@ -39,7 +47,8 @@ def _get_nlp():
     if _nlp is None:
         import spacy
         try:
-            nlp = spacy.load("de_core_news_sm", disable=["parser", "ner", "lemmatizer"])
+            model_name = os.getenv("SPACY_MODEL", "de_core_news_sm")
+            nlp = spacy.load(model_name, disable=["parser", "ner", "lemmatizer"])
             # прогрев: без прогона pipeline has_vector у токенов False
             probe = nlp("test")
             if not any(t.has_vector for t in probe):
@@ -244,18 +253,23 @@ def run_semantic_shift(db: Session, param: QueryParameter, doc_ids: list[int]) -
     return created
 
 
-def pending_hits(db: Session, parameter_code: str) -> list[dict]:
-    """Спорные вхождения, требующие LLM-разбора."""
-    rows = (
+def pending_hits(db: Session, parameter_code: str,
+                 document_id: int | None = None) -> list[dict]:
+    """Спорные вхождения, требующие LLM-разбора.
+
+    document_id сужает выборку до выбранного документа вкладки «Матрица».
+    """
+    q = (
         db.query(Hit, Sentence.text, Document.country)
         .join(Sentence, Hit.sentence_id == Sentence.id)
         .join(Document, Hit.document_id == Document.id)
         .join(QueryParameter, Hit.parameter_id == QueryParameter.id)
         .filter(QueryParameter.code == parameter_code,
                 Hit.resolution == "llm_pending")
-        .order_by(Hit.id)
-        .all()
     )
+    if document_id is not None:
+        q = q.filter(Hit.document_id == document_id)
+    rows = q.order_by(Hit.id).all()
     return [
         {"hit_id": hit.id, "sentence": text, "document_country": country,
          "word_form": hit.word_form, "marker": hit.matched_marker}

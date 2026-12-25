@@ -1,0 +1,37 @@
+sequenceDiagram
+    autonumber
+    actor User
+    participant SPA as Vue SPA (CompareView)
+    participant API as FastAPI /api/v1
+    participant Job as Background compare job
+    participant Cmp as compare_documents
+    participant LLM as LLM provider
+    participant DB as Database
+
+    User->>SPA: Select document A and B, optional LLM
+    SPA->>API: POST /api/v1/compare/jobs
+    API->>Job: start background thread (polling job)
+    API-->>SPA: job_id, status=queued
+
+    Job->>Cmp: compare_documents(doc_a, doc_b)
+    Cmp->>DB: load lexical indexes, POS map, word forms
+    Cmp->>Cmp: unique lemmas, dictionary regionalisms, EXACT_MATCH
+    Cmp->>Cmp: orthographic pairs (eszett <-> ss, deterministic)
+    Cmp->>Cmp: select distinctive lemmas (adaptive cap) + overflow + anchors
+    Cmp-->>Job: compare result + semantic_candidates (no embedder)
+
+    opt use_llm = true
+        Job->>LLM: Discovery batches (terms A/B + anchors)
+        LLM-->>Job: JSON pairs + regionalisms
+        Job->>Job: normalize, merge, drop anchor-to-anchor pairs
+        Job->>DB: Grounding: resolve terms to real index lemmas
+        Job->>Job: deterministic filters (domain, geo, frequency)
+        Job->>LLM: Verification batches (15 items each, temperature 0.0)
+        LLM-->>Job: verified true/false + relation_type
+        Job->>Job: keep verified pairs and regionalisms
+    end
+
+    SPA->>API: GET /api/v1/compare/jobs/{job_id} (every ~800 ms)
+    API-->>SPA: stage, percent, result
+    SPA->>API: GET /api/v1/compare/{run_id}/export.xlsx
+    API-->>SPA: XLSX built from cached run_id (no second LLM call)

@@ -1,0 +1,18 @@
+flowchart LR
+    Researcher["Researcher / Linguist"]
+    SPA["Lingva-Analyze SPA<br/>(Vue 3)"]
+    API["FastAPI Backend<br/>/api/v1 + legacy routes"]
+    DB[("PostgreSQL<br/>(SQLite in dev/tests)")]
+    SpaCy["spaCy de_core_news_sm<br/>(local NLP model)"]
+    LLM["OpenAI-compatible LLM provider"]
+    DictSites["External DE/AT/CH glossary sites<br/>(HTTP + headless browser)"]
+
+    Researcher -->|"upload PDF/DOCX/TXT, metadata"| SPA
+    SPA -->|"REST /api/v1"| API
+    API -->|"sentences, tokens, lexical index, hits, dictionaries"| DB
+    API -->|"tokenize, lemmatize, POS"| SpaCy
+    API -->|"Discovery / Verification / P7 disambiguation / P1,P3,P9 filter"| LLM
+    API -->|"parse glossary pages and PDFs"| DictSites
+
+    API -->|"pairs, regionalisms, matrix hits, CSV/XLSX"| SPA
+    SPA -->|"comparison results, matrix, exports"| Researcher

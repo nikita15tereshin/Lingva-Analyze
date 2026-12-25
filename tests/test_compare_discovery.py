@@ -208,6 +208,59 @@ def test_build_discovery_payload_uses_distinctive_terms():
     assert payload["terms_b"] == ["Drohung"]
 
 
+def test_build_discovery_payload_includes_overflow_and_function_words():
+    """P1: редкие (overflow) и служебные термины попадают в payload Discovery."""
+    res = {
+        "doc_a": {"country": "DE"},
+        "doc_b": {"country": "CH"},
+        "semantic_candidates": {
+            "distinctive_a": [{"lemma": "Bedrohung"}],
+            "distinctive_b": [{"lemma": "Drohung"}],
+            "distinctive_overflow_a": [{"lemma": "Dunkelziffer"}],
+            "distinctive_overflow_b": [{"lemma": "Wohnungseinbruchdiebstahl"}],
+        },
+        "function_words": [{"lemma": "insgesamt"}, {"lemma": "inkl."}],
+    }
+    payload = compare_llm.build_discovery_payload(res, max_terms_per_side=1)
+    assert payload["terms_a"] == ["Bedrohung", "Dunkelziffer", "insgesamt", "inkl"]
+    assert payload["terms_b"] == [
+        "Drohung", "Wohnungseinbruchdiebstahl", "insgesamt", "inkl",
+    ]
+
+
+def test_build_discovery_payload_prefers_surface_form():
+    """Обрубленная лемма заменяется частотной исходной формой в payload."""
+    res = {
+        "doc_a": {"country": "DE"},
+        "doc_b": {"country": "CH"},
+        "semantic_candidates": {
+            "distinctive_a": [
+                {"lemma": "Kraftwag", "word_forms": ["Kraftwagen", "Kraftwagens"]},
+            ],
+            "distinctive_b": [{"lemma": "Fahrzeugdiebstahl"}],
+        },
+    }
+    payload = compare_llm.build_discovery_payload(res, max_terms_per_side=10)
+    assert "Kraftwagen" in payload["terms_a"]
+    assert "Kraftwag" not in payload["terms_a"]
+
+
+def test_orthographic_detection_uses_surface_forms(db):
+    """ß<->ss детектится по исходным словоформам, даже если леммы совпали."""
+    doc_a = create_document(db, filename="de.pdf", country="DE")
+    doc_b = create_document(db, filename="ch.pdf", country="CH")
+    save_nlp_data_to_db(db, doc_a.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "maßgeblich", "lemma": "maßgeblich", "pos": "ADJ"},
+    ]}]})
+    save_nlp_data_to_db(db, doc_b.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "massgeblich", "lemma": "maßgeblich", "pos": "ADJ"},
+    ]}]})
+    res = compare_documents(db, doc_a.id, doc_b.id)
+    ortho = {(p["word_a"], p["word_b"])
+             for p in res["semantic_candidates"]["orthographic"]}
+    assert ("maßgeblich", "massgeblich") in ortho
+
+
 # --- 5. Grounding: отсев выдуманных LLM-лемм ------------------------------
 
 def test_ground_discovered_items_drops_hallucinations_and_maps_case():
@@ -339,9 +392,28 @@ def test_orthographic_pairs_strict_sides_and_exclude_shared_doublets():
 
 # --- 9. Окно дистинктивных терминов и промпты recall/precision -------------
 
-def test_distinctive_window_is_260_300():
-    from src.query.compare import _DISTINCTIVE_LIMIT_PER_SIDE
-    assert 260 <= _DISTINCTIVE_LIMIT_PER_SIDE <= 300
+def test_adaptive_distinctive_cap_floor_ceiling_and_calibration():
+    from src.query.compare import (
+        _DISTINCTIVE_LIMIT_CEILING,
+        _DISTINCTIVE_LIMIT_FLOOR,
+        adaptive_distinctive_cap,
+    )
+    # короткие тексты -> пол
+    assert adaptive_distinctive_cap(0, 0) == _DISTINCTIVE_LIMIT_FLOOR
+    assert adaptive_distinctive_cap(200, 200) == _DISTINCTIVE_LIMIT_FLOOR
+    # IMK<->1116 (~4-5k уникальных лемм) -> 270-300
+    imk = adaptive_distinctive_cap(4500, 5000)
+    assert 270 <= imk <= 300
+    # 180-страничники -> 320-400
+    big = adaptive_distinctive_cap(11000, 12000)
+    assert 320 <= big <= 400
+    # гигантский корпус -> потолок
+    assert adaptive_distinctive_cap(10**9, 10**9) == _DISTINCTIVE_LIMIT_CEILING
+    # монотонный рост
+    assert (
+        adaptive_distinctive_cap(2000, 2000)
+        <= adaptive_distinctive_cap(20000, 20000)
+    )
 
 
 def test_discovery_prompt_recall_and_verification_precision():
@@ -581,3 +653,349 @@ def test_orthographic_pairs_empty_for_de_at(db):
     assert compare_documents(db, de.id, none_doc.id)["semantic_candidates"]["orthographic"]
 
 
+# --- 12. T8: разделение ß<->ss и умлаутов (не смешивать) -------------------
+
+def test_normalize_ss_does_not_collapse_umlauts():
+    """normalize_ss схлопывает только ß->ss; умлауты — отдельный normalizer."""
+    from src.analysis.regional_synonyms import normalize_ss, normalize_umlaut
+
+    assert normalize_ss("Straße") == "strasse"
+    assert normalize_ss("Straße") == normalize_ss("Strasse")
+    # умлауты normalize_ss не трогает
+    assert normalize_ss("schön") == "schön"
+    assert normalize_umlaut("schön") == "schoen"
+
+    # Умлаут-различие (ö vs oe) — НЕ национальный орфовариант, пары нет
+    assert _detect_orthographic_pairs({"schön"}, {"schoen"}) == []
+    # А ß<->ss по-прежнему детектируется
+    pairs_ss = _detect_orthographic_pairs({"Straße"}, {"Strasse"})
+    assert {(p["word_a"], p["word_b"]) for p in pairs_ss} == {("Straße", "Strasse")}
+
+
+# --- 13. T3: overflow-кандидаты (редкие уникальные термины не теряются) -----
+
+def test_semantic_candidates_overflow_keeps_rare_unique(db):
+    """Уникальные термины сверх окна уходят в distinctive_overflow, не теряются."""
+    from src.analysis.compare import find_unique_lemmas
+    from src.db.crud import get_document_index_from_db
+    from src.query.compare import _build_semantic_candidates
+
+    doc_a = create_document(db, filename="ch.pdf", country="CH")
+    doc_b = create_document(db, filename="de.pdf", country="DE")
+    save_nlp_data_to_db(db, doc_a.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "Dunkelziffer", "lemma": "Dunkelziffer", "pos": "NOUN"},
+        {"word": "Tatortprinzip", "lemma": "Tatortprinzip", "pos": "NOUN"},
+    ]}]})
+    save_nlp_data_to_db(db, doc_b.id, {"sentences": [{"sent_id": 0, "tokens": [
+        {"word": "Kraftwag", "lemma": "Kraftwag", "pos": "NOUN"},
+        {"word": "Wohnungseinbruchdiebstahl",
+         "lemma": "Wohnungseinbruchdiebstahl", "pos": "NOUN"},
+    ]}]})
+
+    index_a = get_document_index_from_db(db, doc_a.id)
+    index_b = get_document_index_from_db(db, doc_b.id)
+    diff = find_unique_lemmas(index_a, index_b)
+
+    sem = _build_semantic_candidates(
+        db, doc_a.id, doc_b.id, index_a, index_b, diff,
+        max_unique_per_side=1,
+    )
+    # Окно = 1 на сторону; второй уникальный термин ушёл в overflow (не потерян).
+    # Длинный композит Wohnungseinbruchdiebstahl получает бонус за длину и попадает
+    # в ядро, короткий Kraftwag уходит в overflow — оба термина сохранены.
+    assert len(sem["distinctive_a"]) == 1
+    assert len(sem["distinctive_overflow_a"]) == 1
+    overflow_a = {it["lemma"] for it in sem["distinctive_overflow_a"]}
+    overflow_b = {it["lemma"] for it in sem["distinctive_overflow_b"]}
+    distinctive_b = {it["lemma"] for it in sem["distinctive_b"]}
+    assert "Tatortprinzip" in overflow_a          # freq 1, но не потерян
+    assert "Wohnungseinbruchdiebstahl" in distinctive_b   # композит приоритетнее
+    assert "Kraftwag" in overflow_b               # не потерян в overflow
+    assert sem["distinctive_overflow_total"] == (
+        len(sem["distinctive_overflow_a"]) + len(sem["distinctive_overflow_b"])
+    )
+
+
+# --- 14. T5: 3 слоя регионализмов и таксономия relation_type ---------------
+
+def test_classify_regional_layer_separates_layers():
+    from src.analysis.layers import (
+        LAYER_DEPARTMENTAL, LAYER_LEGAL, LAYER_LEXICAL, classify_regional_layer,
+    )
+    assert classify_regional_layer("Marille", "Aprikose", "AT") == LAYER_LEXICAL
+    assert classify_regional_layer("Velo", "Fahrrad", "CH") == LAYER_LEXICAL
+    assert classify_regional_layer(
+        "BetmG", "Betäubungsmittelgesetz", "CH") == LAYER_LEGAL
+    assert classify_regional_layer("AIG", "", "CH") == LAYER_LEGAL
+    assert classify_regional_layer(
+        "Bundesheer", "Bundeswehr", "AT") == LAYER_LEGAL
+    assert classify_regional_layer(
+        "Häufigkeitszahl", "Häufigkeitszahl", "DE") == LAYER_DEPARTMENTAL
+    assert classify_regional_layer(
+        "Aufklärungsquote", "Aufklärungsquote", "DE") == LAYER_DEPARTMENTAL
+
+
+def test_norm_relation_type_full_taxonomy():
+    from src.analysis.compare_llm import RELATION_TYPES, _norm_relation_type
+    assert set(RELATION_TYPES) >= {
+        "exact_match", "orthographic_variant", "lexical_equivalent",
+        "functional_equivalent", "conceptual_overlap",
+        "institutional_difference", "insufficient_evidence",
+    }
+    assert _norm_relation_type("lexical") == "lexical_equivalent"
+    assert _norm_relation_type("functional") == "functional_equivalent"
+    assert _norm_relation_type("conceptual_overlap") == "conceptual_overlap"
+    assert _norm_relation_type("institutional") == "institutional_difference"
+    assert _norm_relation_type("orthographic_variant") == "orthographic_variant"
+    assert _norm_relation_type("exact") == "exact_match"
+    assert _norm_relation_type("недостаточно") == "insufficient_evidence"
+
+
+# --- 14. НОВЫЕ СЛОИ: детерминированный фильтр, гейт страны, частотное
+#        расхождение, авто/override адаптивного бюджета ---------------------
+
+def test_apply_deterministic_filters_drops_domain_and_geo_but_keeps_org():
+    """Фильтр режет домены/URL и гео-пары, но сохраняет ведомства/ORG."""
+    grounded = {
+        "pairs": [
+            {"lemma_a": "Deutschland", "lemma_b": "Österreich",
+             "relation_type": "lexical_equivalent"},
+            {"lemma_a": "BKA", "lemma_b": "Bundeskriminalamt.at",
+             "relation_type": "functional_equivalent"},
+            {"lemma_a": "Polizei", "lemma_b": "www.polizei.de",
+             "relation_type": "functional_equivalent"},
+            {"lemma_a": "BKA", "lemma_b": "BK",
+             "relation_type": "functional_equivalent"},
+            {"lemma_a": "BfV", "lemma_b": "DSN",
+             "relation_type": "functional_equivalent"},
+        ],
+        "regionalisms": [
+            {"side": "A", "lemma": "www.bka.de", "country": "DE"},
+            {"side": "B", "lemma": "Bayern", "country": "AT"},
+            {"side": "B", "lemma": "Marille", "country": "AT"},
+        ],
+    }
+    filtered, rejected = compare_llm._apply_deterministic_filters(grounded)
+    kept = {(p["lemma_a"], p["lemma_b"]) for p in filtered["pairs"]}
+    # домены/URL и гео-пары отсеяны
+    assert ("Deutschland", "Österreich") not in kept
+    assert ("BKA", "Bundeskriminalamt.at") not in kept
+    assert ("Polizei", "www.polizei.de") not in kept
+    # ведомства/ORG сохранены
+    assert ("BKA", "BK") in kept
+    assert ("BfV", "DSN") in kept
+    # регионализмы: домен и гео-имя отсеяны, реальный регионализм сохранён
+    reg_lemmas = {r["lemma"] for r in filtered["regionalisms"]}
+    assert reg_lemmas == {"Marille"}
+    # отклонённые возвращаются с причиной
+    assert len(rejected) == 5
+    assert all(r["comment"] for r in rejected)
+    reasons = " ".join(r["comment"] for r in rejected)
+    assert "домен" in reasons and "гео" in reasons
+
+
+def test_dictionary_country_gate_excludes_foreign_region(db):
+    """Словарная запись AT не попадает в регионализмы документа DE."""
+    from src.query.compare import _enrich_unique_lemmas
+    lookup = {"marille": {
+        "lemma": "Marille", "region": "AT",
+        "meaning": "Aprikose", "source": "regional_word",
+    }}
+    # DE-документ: AT-запись с чужой стороны отсекается гейтом страны
+    assert _enrich_unique_lemmas(db, 1, ["Marille"], lookup, country="DE") == []
+    # AT-документ: та же запись проходит
+    items = _enrich_unique_lemmas(db, 1, ["Marille"], lookup, country="AT")
+    assert [it["lemma"] for it in items] == ["Marille"]
+    assert items[0]["region"] == "AT"
+
+
+def test_collect_frequency_divergence_only_skewed_nouns_verbs():
+    """Перекошенные NOUN/VERB -> слой расхождения; ADJ/ADV отсеиваются."""
+    from src.query.compare import _collect_frequency_divergence
+    index_a = {
+        "Anzeige": [("", 0)] * 20,
+        "Fall": [("", 0)] * 10,
+        "Polizei": [("", 0)] * 10,
+        "groß": [("", 0)] * 16,   # ADJ: перекошен, но не NOUN/VERB
+    }
+    index_b = {
+        "Anzeige": [("", 0)] * 1,
+        "Fall": [("", 0)] * 10,
+        "Polizei": [("", 0)] * 10,
+        "groß": [("", 0)] * 1,
+    }
+    pos = {"Anzeige": ["NOUN"], "Fall": ["NOUN"], "Polizei": ["NOUN"],
+           "groß": ["ADJ"]}
+    div = _collect_frequency_divergence(index_a, index_b, pos, pos)
+    assert [r["lemma"] for r in div["a"]] == ["Anzeige"]
+    assert div["a"][0]["pos"] == "NOUN"
+    assert div["a"][0]["freq_own"] == 20 and div["a"][0]["freq_other"] == 1
+    assert "groß" not in [r["lemma"] for r in div["a"]]
+    assert div["b"] == []
+
+
+def test_build_semantic_candidates_limit_auto_vs_override(db):
+    """limit=0/None -> адаптивный cap; max_unique_per_side -> ручной override."""
+    from src.analysis.compare import find_unique_lemmas
+    from src.db.crud import get_document_index_from_db
+    from src.query.compare import (
+        _build_semantic_candidates,
+        adaptive_distinctive_cap,
+    )
+
+    words_a = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon",
+               "Zeta", "Eta", "Theta", "Iota", "Kappa"]
+    words_b = ["Lambda", "My", "Ny", "Xi", "Omikron",
+               "Pi", "Rho", "Sigma", "Tau", "Ypsilon"]
+
+    def _mk(country, words, name):
+        doc = create_document(db, filename=name, country=country)
+        save_nlp_data_to_db(db, doc.id, {"sentences": [
+            {"sent_id": i, "tokens": [{"word": w, "lemma": w, "pos": "NOUN"}]}
+            for i, w in enumerate(words)
+        ]})
+        return doc
+
+    a = _mk("DE", words_a, "a.pdf")
+    b = _mk("AT", words_b, "b.pdf")
+    index_a = get_document_index_from_db(db, a.id)
+    index_b = get_document_index_from_db(db, b.id)
+    diff = find_unique_lemmas(index_a, index_b)
+
+    auto = _build_semantic_candidates(db, a.id, b.id, index_a, index_b, diff)
+    assert auto["candidate_cap_per_side"] == adaptive_distinctive_cap(
+        len(index_a), len(index_b),
+    )
+    assert len(auto["distinctive_a"]) == len(words_a)
+
+    override = _build_semantic_candidates(
+        db, a.id, b.id, index_a, index_b, diff, max_unique_per_side=3,
+    )
+    assert override["candidate_cap_per_side"] == 3
+    assert len(override["distinctive_a"]) <= 3
+
+
+# --- 15. Recall-улучшения: кросс-видимость батчей, композиты, якоря --------
+
+def test_discovery_batches_cross_visibility_core():
+    """Ядро A видит ВСЁ ядро B (и наоборот) в перекрёстных батчах больших доков."""
+    payload = {
+        "country_a": "DE", "country_b": "AT",
+        "core_terms_a": [f"Medikament{i}" for i in range(150)],
+        "core_terms_b": [f"Wirkstoff{i}" for i in range(150)],
+        "rare_terms_a": [], "rare_terms_b": [],
+    }
+    batches = compare_llm.build_discovery_batches(payload)
+    core_b = set(payload["core_terms_b"])
+    seen_a = set()
+    for batch in batches:
+        if batch.get("focus_side") == "A":
+            # каждый A-фокус батч видит ВСЁ ядро B
+            assert core_b <= set(batch["terms_b"])
+            seen_a |= set(batch["terms_a"])
+    assert seen_a == set(payload["core_terms_a"])
+
+
+def test_distinctive_compound_priority_and_fragment_demotion():
+    """Композит обгоняет редкое короткое слово, но не частотную лексику; обрубок демотирован."""
+    from src.query.compare import select_distinctive_lemmas
+    index_target = {
+        "Stelle": [(0, i) for i in range(60)],         # частотная короткая лексика
+        "Haus": [(1, i) for i in range(5)],            # короткое слово, freq 5
+        "Krankenversicherung": [(2, 0)],               # редкий композит, freq 1
+        "Krankenhaus": [(3, i) for i in range(9)],     # более частый NOUN (для префикса)
+        "Kranken": [(4, 0)],                           # обрубок-префикс (freq 1)
+    }
+    pos = {
+        "Stelle": ["NOUN"], "Haus": ["NOUN"],
+        "Krankenversicherung": ["NOUN"], "Krankenhaus": ["NOUN"], "Kranken": ["NOUN"],
+    }
+    selected = select_distinctive_lemmas(index_target, {}, pos_by_lemma=pos)
+    order = [row["lemma"] for row in selected]
+    # редкий композит обгоняет короткое слово freq 5 ...
+    assert order.index("Krankenversicherung") < order.index("Haus")
+    # ... но частотная лексика (freq 60) остаётся выше композита
+    assert order.index("Stelle") < order.index("Krankenversicherung")
+    # обрубок-префикс демотирован в самый конец
+    assert order[-1] == "Kranken"
+
+
+def test_anchor_terms_bridge_unique_to_skewed_shared():
+    """Якоря: перекошенный NOUN и сильно перекошенный ADJ; сбалансированные — нет."""
+    from src.query.compare import _collect_anchor_terms
+    index_a = {
+        "Behandlung": [(0, i) for i in range(30)],
+        "günstig": [(1, i) for i in range(20)],
+        "teuer": [(2, i) for i in range(16)],
+        "Büro": [(3, i) for i in range(14)],
+    }
+    index_b = {
+        "Behandlung": [(0, i) for i in range(2)],
+        "günstig": [(1, 0)],
+        "teuer": [(2, i) for i in range(6)],
+        "Büro": [(3, i) for i in range(2)],
+        "Füller": [(4, i) for i in range(29)],
+    }
+    pos = {"Behandlung": ["NOUN"], "günstig": ["ADJ"], "teuer": ["ADJ"],
+           "Büro": ["NOUN"], "Füller": ["NOUN"]}
+    anchors = _collect_anchor_terms(index_a, index_b, pos, pos, top_nouns=0)
+    assert set(anchors["a"]) == {"Behandlung", "günstig"}
+    assert anchors["b"] == []
+    # топ частотных NOUN-якорей добавляется отдельно
+    anchors_top = _collect_anchor_terms(index_a, index_b, pos, pos, top_nouns=2)
+    assert "Büro" in anchors_top["a"]
+    assert "Füller" in anchors_top["b"]
+
+
+def test_discovery_payload_and_batches_carry_anchors():
+    """Якоря доходят до payload, каждого батча и промпта Discovery."""
+    res = {
+        "doc_a": {"country": "DE"},
+        "doc_b": {"country": "AT"},
+        "semantic_candidates": {
+            "distinctive_a": [{"lemma": "Hausarzt", "word_forms": ["Hausarzt"]}],
+            "distinctive_b": [{"lemma": "Ordination", "word_forms": ["Ordination"]}],
+            "distinctive_overflow_a": [],
+            "distinctive_overflow_b": [],
+            "anchor_terms": {"a": ["Behandlung"], "b": ["Behandlung"]},
+        },
+        "function_words": [],
+    }
+    payload = compare_llm.build_discovery_payload(res)
+    assert "Behandlung" in payload["anchors_a"]
+    assert "Behandlung" in payload["anchors_b"]
+    batches = compare_llm.build_discovery_batches(payload)
+    assert batches
+    assert all("Behandlung" in b["anchors_a"] for b in batches)
+    assert all("Behandlung" in b["anchors_b"] for b in batches)
+    prompt = compare_llm._discovery_prompt(batches[0])
+    assert "ЯКОРЯ" in prompt
+    assert "Behandlung" in prompt
+
+
+def test_discovery_drops_anchor_anchor_pairs_keeps_core_anchor():
+    """anchor<->anchor отсекается детерминированно; core<->anchor проходит."""
+    payload = {
+        "country_a": "DE", "country_b": "AT",
+        "core_terms_a": ["Klinik"],
+        "core_terms_b": ["Ordination"],
+        "rare_terms_a": [], "rare_terms_b": [],
+        "anchors_a": ["Behandlung"],
+        "anchors_b": ["Therapie"],
+    }
+
+    def fake_llm(prompt):
+        return json.dumps({
+            "pairs": [
+                {"lemma_a": "Behandlung", "lemma_b": "Therapie",
+                 "relation_type": "lexical_equivalent", "confidence": 0.8},
+                {"lemma_a": "Klinik", "lemma_b": "Therapie",
+                 "relation_type": "lexical_equivalent", "confidence": 0.8},
+            ],
+            "regionalisms": [],
+        }, ensure_ascii=False)
+
+    out = compare_llm.discover_compare_candidates(payload, llm_call=fake_llm)
+    keys = {(p["lemma_a"], p["lemma_b"]) for p in out["pairs"]}
+    assert ("Behandlung", "Therapie") not in keys   # anchor <-> anchor отсечена
+    assert ("Klinik", "Therapie") in keys            # core <-> anchor прошла

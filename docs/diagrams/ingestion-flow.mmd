@@ -1,0 +1,18 @@
+flowchart TB
+    Upload["Upload PDF / DOCX / TXT<br/>POST /api/v1/documents"]
+    Extract["Text extraction<br/>PyMuPDF (pages + tables) / python-docx / read_txt"]
+    Clean["Pre-NLP cleanup<br/>page numbers, running headers, TOC dots,<br/>soft hyphens, German dehyphenation"]
+    Chunk["Chunking<br/>80,000 chars, split on sentence/word boundaries"]
+    NLP["spaCy pipeline<br/>sentences, tokens, lemmas, POS<br/>noun lemma capitalization fix"]
+    Persist["Persist in one transaction<br/>tokens upsert (batch 500),<br/>sentences, lexical_index bulk insert"]
+    Store[("documents / sentences /<br/>tokens / lexical_index")]
+    Status["Background task status<br/>GET /api/v1/status/{task_id}"]
+
+    Upload --> Status
+    Upload --> Extract
+    Extract --> Clean
+    Clean --> Chunk
+    Chunk --> NLP
+    NLP --> Persist
+    Persist --> Store
+    Store --> Status

@@ -1,0 +1,55 @@
+flowchart TB
+    subgraph Client["Client"]
+        SPA["Vue 3 SPA<br/>Documents / Compare / Dashboard / Matrix / Dictionaries / Settings"]
+        LegacyUI["Streamlit UI (legacy fallback)<br/>src/ui/app.py"]
+    end
+
+    subgraph Serving["Serving"]
+        V1["API v1<br/>src/api/v1.py"]
+        LegacyAPI["Legacy API routes<br/>src/api/main.py"]
+        Cache["In-memory cache and jobs<br/>src/api/cache.py"]
+    end
+
+    subgraph Domain["Domain logic"]
+        Ingestion["Ingestion and normalization<br/>src/parser/reader.py, src/nlp/sanitize.py"]
+        NLP["spaCy processing<br/>src/nlp/processor.py"]
+        Persist["Index persistence<br/>src/db/crud.py"]
+        Matrix["Parameter matrix engine<br/>src/query/engine.py"]
+        Compare["Comparison candidate engine<br/>src/query/compare.py"]
+        LLMCompare["LLM pipeline<br/>Discovery -> Grounding -> Verification<br/>src/analysis/compare_llm.py"]
+        Semantic["P7 hybrid disambiguation<br/>src/analysis/semantic.py"]
+        Filter["LLM filter for matrix hits<br/>src/analysis/llm_filter.py"]
+        Dictionaries["Dictionary subsystem<br/>src/dictionaries/*"]
+        Export["Export<br/>src/query/export.py"]
+    end
+
+    subgraph Data["Persistence"]
+        DB[("PostgreSQL / SQLite<br/>SQLAlchemy + Alembic")]
+    end
+
+    External["External systems:<br/>LLM provider, glossary websites"]
+
+    SPA --> V1
+    LegacyUI --> DB
+    LegacyUI --> Matrix
+    V1 --> Cache
+    V1 --> Ingestion
+    LegacyAPI --> Ingestion
+    Ingestion --> NLP
+    NLP --> Persist
+    Persist --> DB
+    V1 --> Matrix
+    V1 --> Compare
+    V1 --> Dictionaries
+    Compare --> DB
+    Compare --> LLMCompare
+    Matrix --> DB
+    Matrix --> Semantic
+    Matrix --> Filter
+    Semantic --> LLMCompare
+    Filter --> DB
+    Compare --> Export
+    Matrix --> Export
+    Dictionaries --> External
+    LLMCompare --> External
+    Dictionaries --> DB
