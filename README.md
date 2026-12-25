@@ -98,6 +98,8 @@ Current workspace check (Measured during this documentation pass): `pytest tests
 
 ## Quick Start
 
+> **New here?** Follow the verified step-by-step walkthrough: [docs/getting-started.md](docs/getting-started.md) — prerequisites, SQLite or PostgreSQL setup, migrations and seeds, SPA build, a 5-minute demo using the synthetic samples in [`examples/`](examples/) (`demo_de.txt`, `demo_at.txt`, `demo_ch.txt`), and troubleshooting. No LLM key is required to start.
+
 ```bash
 # 1. Dependencies (spaCy de_core_news_sm wheel is included in requirements)
 pip install -r requirements.txt
@@ -140,12 +142,14 @@ scripts/           eval_discovery.py (current eval), e2e_eval.py (legacy), eval_
 tests/             pytest suite
 docs/              Architecture, data model, evaluation, limitations/roadmap, ADRs, diagrams
 data/eval/         Labelled DE/AT datasets (synthetic, realistic)
+examples/          Synthetic demo documents (DE/AT/CH) for the Getting Started walkthrough
 ```
 
 ## Documentation Navigation
 
 | Document | Contents |
 |---|---|
+| [docs/getting-started.md](docs/getting-started.md) | Verified step-by-step local run: setup, seeds, SPA, demo walkthrough, troubleshooting |
 | [docs/architecture.md](docs/architecture.md) | System context, containers, components, data flow, trade-offs, current vs. legacy |
 | [docs/data-model.md](docs/data-model.md) | ER model, entities, indexes, storage rules, data lifecycle |
 | [docs/evaluation.md](docs/evaluation.md) | Datasets, metrics, FN funnel, reported results, unit-economics methodology |
