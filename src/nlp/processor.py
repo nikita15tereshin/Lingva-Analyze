@@ -1,10 +1,29 @@
 import os
+from pathlib import Path
 
 import spacy
+from dotenv import load_dotenv
 
 from src.nlp.sanitize import sanitize_text
 
-MODEL_NAME = os.getenv("SPACY_MODEL", "de_core_news_sm")
+# .env должен быть загружен ДО чтения SPACY_MODEL: порядок импортов в
+# src/api/main.py может привести к чтению переменной раньше src.db.session.
+_ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
+
+
+def _load_env_file() -> None:
+    """Подгрузить .env проекта (не перезаписывая уже заданные env-переменные)."""
+    if _ENV_PATH.is_file():
+        load_dotenv(_ENV_PATH, override=False)
+
+
+def _resolve_model_name() -> str:
+    """Имя модели spaCy: SPACY_MODEL из окружения/.env, иначе de_core_news_sm."""
+    _load_env_file()
+    return os.getenv("SPACY_MODEL", "de_core_news_sm")
+
+
+MODEL_NAME = _resolve_model_name()
 DEFAULT_CHUNK_SIZE = 80_000
 
 # Части речи, для которых восстанавливается заглавная буква немецкой леммы.

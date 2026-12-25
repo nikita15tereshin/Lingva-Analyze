@@ -1,7 +1,10 @@
 # Тесты Вехи 3: сравнение двух документов и эндпоинт POST /api/compare.
 
 import io
+import json
 import re
+import threading
+import time
 import zipfile
 
 import pytest
@@ -338,6 +341,7 @@ def test_export_comparison_xlsx_structure_matches_ui():
         "Сводка", "Найденные пары", "Орфография", "Регионализмы",
         "Общая и уникальная лексика", "Общие термины (EXACT_MATCH)",
         "Служебные слова и аббревиатуры", "QA_Rejects",
+        "Filtered_Pairs", "Частотное расхождение",
     ]
 
     def _rows(sheet: str):
@@ -763,3 +767,208 @@ def test_export_selfcheck_and_source_binding():
     # Счётчик пар совпадает с фактическим числом строк листа
     pairs_sheet = list(wb["Найденные пары"].iter_rows(values_only=True))
     assert smap["Пар A ↔ B"] == len(pairs_sheet) - 1
+
+
+# ------------------------------------------------------------------ фоновые задачи сравнения
+
+def _wait_compare_job(client, job_id: str, timeout: float = 5.0) -> dict:
+    """Опрашивать GET /compare/jobs/{job_id} до терминального статуса."""
+    deadline = time.time() + timeout
+    body: dict = {}
+    while time.time() < deadline:
+        resp = client.get(f"/api/v1/compare/jobs/{job_id}")
+        assert resp.status_code == 200
+        body = resp.json()
+        if body["status"] in ("done", "error", "cancelled"):
+            return body
+        time.sleep(0.02)
+    raise AssertionError(f"Задача не завершилась за {timeout} c: {body}")
+
+
+def test_v1_compare_job_polls_done_and_exports_xlsx(db_session, monkeypatch):
+    db, Session = db_session
+    doc_a, doc_b = _seed_two_docs(db)
+    monkeypatch.setattr(api_v1, "SessionLocal", Session)
+    comparison_cache.clear_comparisons()
+    comparison_cache.clear_compare_jobs()
+    client = TestClient(api_main.app)
+
+    start = client.post("/api/v1/compare/jobs", json={
+        "doc_a_id": doc_a.id, "doc_b_id": doc_b.id,
+    })
+    assert start.status_code == 200
+    body = start.json()
+    assert body["status"] == "queued"
+    assert body["timeout_sec"] > 0
+    job_id = body["job_id"]
+
+    status = _wait_compare_job(client, job_id)
+    assert status["job_id"] == job_id
+    assert status["status"] == "done"
+    assert status["stage"] == "done"
+    assert status["percent"] == 100
+    assert status["elapsed_sec"] >= 0
+    assert status["cancel_requested"] is False
+    result = status["result"]
+    assert result["compare"]["doc_a"]["display_name"] == "AT-01.pdf"
+    assert result["llm_items"] is None
+
+    # Результат лежит в том же кэше, что и у синхронного /compare
+    xresp = client.get(f"/api/v1/compare/{result['run_id']}/export.xlsx")
+    assert xresp.status_code == 200
+    assert xresp.content[:2] == b"PK"
+
+    assert client.post("/api/v1/compare/jobs", json={
+        "doc_a_id": 999, "doc_b_id": doc_b.id,
+    }).status_code == 404
+    assert client.get("/api/v1/compare/jobs/unknown").status_code == 404
+    assert client.post("/api/v1/compare/jobs/unknown/cancel").status_code == 404
+    comparison_cache.clear_comparisons()
+    comparison_cache.clear_compare_jobs()
+
+
+def test_v1_compare_job_reports_retry_fields_via_on_retry(db_session, monkeypatch):
+    from src.analysis import compare_llm as compare_llm_module
+
+    db, Session = db_session
+    doc_a, doc_b = _seed_two_docs(db)
+    monkeypatch.setattr(api_v1, "SessionLocal", Session)
+    comparison_cache.clear_comparisons()
+    comparison_cache.clear_compare_jobs()
+    client = TestClient(api_main.app)
+
+    def fake_complete_once(prompt, temperature=0.1, on_retry=None):
+        if on_retry is not None:
+            on_retry(1, 3, 1.0, "429 rate limit")
+        if "terms_a:" in prompt:
+            return json.dumps({"pairs": [], "regionalisms": []})
+        return json.dumps({"items": []})
+
+    monkeypatch.setattr(compare_llm_module, "complete_once", fake_complete_once)
+
+    start = client.post("/api/v1/compare/jobs", json={
+        "doc_a_id": doc_a.id, "doc_b_id": doc_b.id, "use_llm": True,
+    })
+    assert start.status_code == 200, start.text
+    status = _wait_compare_job(client, start.json()["job_id"])
+    assert status["status"] == "done"
+    assert status["retry_attempt"] == 1
+    assert status["retry_max"] == 3
+    assert status["retry_wait_sec"] == 1.0
+    assert status["retry_reason"] == "429 rate limit"
+    assert status["result"]["llm_items"] == []
+    comparison_cache.clear_comparisons()
+    comparison_cache.clear_compare_jobs()
+
+
+def test_v1_compare_job_cancel_stops_between_llm_batches(db_session, monkeypatch):
+    from src.analysis import compare_llm as compare_llm_module
+
+    db, Session = db_session
+    doc_a, doc_b = _seed_two_docs(db)
+    monkeypatch.setattr(api_v1, "SessionLocal", Session)
+    comparison_cache.clear_comparisons()
+    comparison_cache.clear_compare_jobs()
+    client = TestClient(api_main.app)
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def fake_complete_once(prompt, temperature=0.1, on_retry=None):
+        started.set()
+        assert release.wait(timeout=5)
+        if "terms_a:" in prompt:
+            return json.dumps({"pairs": [], "regionalisms": []})
+        return json.dumps({"items": []})
+
+    monkeypatch.setattr(compare_llm_module, "complete_once", fake_complete_once)
+
+    start = client.post("/api/v1/compare/jobs", json={
+        "doc_a_id": doc_a.id, "doc_b_id": doc_b.id, "use_llm": True,
+    })
+    assert start.status_code == 200, start.text
+    job_id = start.json()["job_id"]
+
+    try:
+        assert started.wait(timeout=5), "LLM-вызов не стартовал"
+        running = client.get(f"/api/v1/compare/jobs/{job_id}").json()
+        assert running["status"] == "running"
+        assert running["stage"] == "discovery"
+
+        cancel = client.post(f"/api/v1/compare/jobs/{job_id}/cancel")
+        assert cancel.status_code == 200
+        assert cancel.json()["job_id"] == job_id
+        assert client.get(f"/api/v1/compare/jobs/{job_id}").json()[
+            "cancel_requested"
+        ] is True
+    finally:
+        release.set()
+
+    status = _wait_compare_job(client, job_id)
+    assert status["status"] == "cancelled"
+    assert status["stage"] == "cancelled"
+    assert status["result"] is None
+    comparison_cache.clear_comparisons()
+    comparison_cache.clear_compare_jobs()
+
+
+def test_export_xlsx_filtered_pairs_and_divergence_keep_qa_and_selfcheck_ok():
+    """Filtered_Pairs и частотное расхождение пишутся; QA_Rejects=0, Самопроверка=OK."""
+    from openpyxl import load_workbook
+
+    res = {
+        "doc_a": {"filename": "A.pdf", "country": "DE", "external_code": "DE-01"},
+        "doc_b": {"filename": "B.pdf", "country": "AT", "external_code": "AT-01"},
+        "shared_total": 1,
+        "unique_a_total": 1,
+        "unique_b_total": 1,
+        "shared_vocabulary": [
+            {"lemma": "Polizei", "freq_a": 2, "freq_b": 2,
+             "word_forms_a": ["Polizei"], "word_forms_b": ["Polizei"]},
+        ],
+        "exact_matches": [
+            {"lemma": "Polizei", "pos": "NOUN", "freq_a": 2, "freq_b": 2,
+             "word_forms_a": ["Polizei"], "word_forms_b": ["Polizei"],
+             "contexts_a": ["Die Polizei."], "contexts_b": ["Die Polizei."]},
+        ],
+        "function_words": [],
+        "unique_a_regional": [],
+        "unique_b_regional": [],
+        "frequency_divergence_a": [
+            {"lemma": "Anzeige", "pos": "NOUN", "freq_own": 233,
+             "freq_other": 4, "ratio": 58.2},
+        ],
+        "frequency_divergence_b": [],
+        "verification_rejected": [
+            {"type": "pair", "lemma_a": "Deutschland", "lemma_b": "Österreich",
+             "relation_type": "lexical_equivalent", "country": "",
+             "meaning": "", "comment": "детерминированный фильтр: гео-пара"},
+        ],
+        "semantic_candidates": {"orthographic": [], "llm_pool": []},
+    }
+    data = export_comparison_xlsx(res)
+    wb = load_workbook(io.BytesIO(data))
+
+    def _rows(sheet):
+        values = list(wb[sheet].iter_rows(values_only=True))
+        headers = list(values[0])
+        return headers, [dict(zip(headers, row)) for row in values[1:]]
+
+    fp_headers, fp_rows = _rows("Filtered_Pairs")
+    assert fp_headers == ["type", "lemma_a", "lemma_b", "lemma", "relation_type",
+                          "country", "meaning", "comment"]
+    assert len(fp_rows) == 1
+    assert fp_rows[0]["lemma_a"] == "Deutschland"
+    assert "гео-пара" in fp_rows[0]["comment"]
+
+    div_headers, div_rows = _rows("Частотное расхождение")
+    assert div_headers == ["side", "lemma", "pos", "freq_own", "freq_other", "ratio"]
+    assert div_rows == [{"side": "A", "lemma": "Anzeige", "pos": "NOUN",
+                         "freq_own": 233, "freq_other": 4, "ratio": 58.2}]
+
+    _, qa_rows = _rows("QA_Rejects")
+    assert qa_rows == []  # отклонённые верификатором НЕ попадают в QA_Rejects
+
+    _, summary = _rows("Сводка")
+    summary_map = {row["Показатель"]: row["Значение"] for row in summary}
+    assert summary_map["Самопроверка"] == "OK"

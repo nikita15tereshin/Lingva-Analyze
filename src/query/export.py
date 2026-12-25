@@ -205,6 +205,16 @@ _COMPARE_FUNCTION_COLUMNS = [
 ]
 # Лист «QA_Rejects»: отбракованные/спорные элементы с причиной (T7).
 _COMPARE_QA_COLUMNS = ["source", "lemma", "reason", "detail"]
+# Лист «Filtered_Pairs»: отклонённые детерминированным фильтром/верификатором
+# элементы (отдельно от grounding-аудита QA_Rejects).
+_COMPARE_FILTERED_COLUMNS = [
+    "type", "lemma_a", "lemma_b", "lemma", "relation_type", "country",
+    "meaning", "comment",
+]
+# Лист «Частотное расхождение»: односторонние перепредставленные общие слова.
+_COMPARE_DIVERGENCE_COLUMNS = [
+    "side", "lemma", "pos", "freq_own", "freq_other", "ratio",
+]
 
 _LEMMA_EDGE_RE = re.compile(r"^[^0-9A-Za-zÄÖÜäöüß]+|[^0-9A-Za-zÄÖÜäöüß]+$")
 # Битый токен: ZWSP или управляющие символы (мягкий перенос U+00AD сюда НЕ входит).
@@ -501,6 +511,55 @@ def _comparison_regional_rows(compare_res: dict, llm_items) -> list[dict]:
     return rows
 
 
+
+def _comparison_filtered_rows(compare_res: dict) -> list[dict]:
+    """Отклонённые детерминированным фильтром / верификатором элементы.
+
+    Отдельно от QA_Rejects (аудит grounding/привязки к источнику): сюда попадают
+    пары/регионализмы, которые модель предложила, но которые отсеяны либо
+    детерминированным фильтром (домен/гео), либо верификатором (verified=false).
+    """
+    rows: list[dict] = []
+    for item in compare_res.get("verification_rejected") or []:
+        if not isinstance(item, dict):
+            continue
+        rows.append({
+            "type": item.get("type") or "pair",
+            "lemma_a": _clean_text(item.get("lemma_a")),
+            "lemma_b": _clean_text(item.get("lemma_b")),
+            "lemma": _clean_text(item.get("lemma")),
+            "relation_type": _clean_text(item.get("relation_type")),
+            "country": _clean_text(item.get("country")),
+            "meaning": _clean_text(item.get("meaning")),
+            "comment": _clean_text(item.get("comment")),
+        })
+    return rows
+
+
+def _comparison_divergence_rows(compare_res: dict) -> list[dict]:
+    """Односторонние «перепредставленные» общие слова (частотное расхождение)."""
+    rows: list[dict] = []
+    for side, key in (
+        ("A", "frequency_divergence_a"),
+        ("B", "frequency_divergence_b"),
+    ):
+        for item in compare_res.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            lemma = _clean_text(item.get("lemma"))
+            if _is_noise_report_lemma(lemma):
+                continue
+            rows.append({
+                "side": side,
+                "lemma": lemma,
+                "pos": _clean_text(item.get("pos")),
+                "freq_own": item.get("freq_own", 0),
+                "freq_other": item.get("freq_other", 0),
+                "ratio": item.get("ratio", ""),
+            })
+    return rows
+
+
 def _comparison_qa_reject_rows(compare_res: dict, llm_items) -> list[dict]:
     """Лист «QA_Rejects»: отбракованные/спорные элементы с причиной (T7).
 
@@ -672,6 +731,8 @@ def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
     vocab_rows = _comparison_vocabulary_rows(compare_res)
     function_rows = _comparison_function_rows(compare_res)
     qa_rows = _comparison_qa_reject_rows(compare_res, llm_items)
+    filtered_rows = _comparison_filtered_rows(compare_res)
+    divergence_rows = _comparison_divergence_rows(compare_res)
 
     # T11: пары/регионализмы без цитаты-контекста уходят в QA_Rejects.
     unbound_rows = _missing_source_rows(pairs_rows, regional_rows)
@@ -725,6 +786,12 @@ def export_comparison_xlsx(compare_res: dict, llm_items=None) -> bytes:
         pd.DataFrame(
             qa_rows, columns=_COMPARE_QA_COLUMNS,
         ).to_excel(writer, sheet_name="QA_Rejects", index=False)
+        pd.DataFrame(
+            filtered_rows, columns=_COMPARE_FILTERED_COLUMNS,
+        ).to_excel(writer, sheet_name="Filtered_Pairs", index=False)
+        pd.DataFrame(
+            divergence_rows, columns=_COMPARE_DIVERGENCE_COLUMNS,
+        ).to_excel(writer, sheet_name="Частотное расхождение", index=False)
 
     return buffer.getvalue()
 

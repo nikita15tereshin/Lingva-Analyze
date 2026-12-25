@@ -7,7 +7,7 @@ from collections import Counter
 import docx
 import fitz  # PyMuPDF — заметно лучше PyPDF2 справляется с реальными госотчетами
 
-from src.nlp.sanitize import sanitize_text
+from src.nlp.sanitize import dehyphenate_german, sanitize_text
 
 
 def normalize_text(text: str) -> str:
@@ -32,10 +32,17 @@ def read_txt(file_obj) -> str:
 def _table_to_lines(table) -> list[str]:
     """Таблицу PDF превращаем в строки 'заголовок: значение' — иначе нумерация
     колонок теряет смысл после склейки текста страницы."""
+    # PyMuPDF отдает Table, содержимое которого доступно через .extract();
+    # на вход может прийти и готовая матрица строк (список списков).
+    rows = table.extract() if hasattr(table, "extract") else table
+    rows = [
+        [("" if cell is None else str(cell).strip()) for cell in row]
+        for row in rows
+    ]
     lines = []
-    header = [c.text.strip() for c in table[0]] if len(table) > 1 else []
-    for row in table[1:] if len(table) > 1 else table:
-        cells = [c.text.strip() for c in row]
+    header = rows[0] if len(rows) > 1 else []
+    for row in rows[1:] if len(rows) > 1 else rows:
+        cells = row
         if not any(cells):
             continue
         if header and len(header) == len(cells):
@@ -62,6 +69,20 @@ def _is_page_number_line(line: str) -> bool:
     if not text or len(text) > 24:
         return False
     return bool(_PAGE_OF_RE.match(text) or _PAGE_NUMBER_RE.match(text))
+
+
+# Строка оглавления с отточиями и номером страницы: "Kapitel 3 ........ 12", "Kapitel …… 12".
+# Требуем и отточия (>=5 точек или >=2 «…»), и номер страницы в конце строки,
+# чтобы не выкидывать обычные содержательные строки с многоточием.
+_TOC_LEADER_RE = re.compile(r"(?:\.{5,}|…{2,})\s*\d{1,4}\s*$")
+
+
+def _is_toc_leader_line(line: str) -> bool:
+    """Строка оглавления с отточиями и номером страницы (в индекс NLP не идет)."""
+    text = (line or "").strip()
+    if not text:
+        return False
+    return bool(_TOC_LEADER_RE.search(text))
 
 
 def _strip_page_furniture(pages_lines: list[list[str]]) -> list[list[str]]:
@@ -103,10 +124,34 @@ def _strip_page_furniture(pages_lines: list[list[str]]) -> list[list[str]]:
     return cleaned
 
 
+def _compose_page_text(lines: list[str], tables: list[str]) -> str:
+    """Текст страницы: строки + таблицы без дублей, затем dehyphenation (немецкие переносы).
+
+    Табличные строки, уже присутствующие в тексте страницы, не дублируются.
+    """
+    body = dehyphenate_german("\n".join(lines))
+    seen = set(lines)
+    extra: list[str] = []
+    for raw_line in tables:
+        tbl = raw_line.strip()
+        if not tbl or tbl in seen:
+            continue
+        # Короткие строки сверяем точно, длинные — еще и как подстроку текста страницы.
+        if len(tbl) >= 4 and tbl in body:
+            continue
+        seen.add(tbl)
+        extra.append(tbl)
+    if extra:
+        body = "\n".join(([body] if body else []) + extra)
+    return body
+
+
 def _extract_pdf_pages(file_obj, extract_tables: bool = True) -> list[str]:
     """Текст PDF постранично (чистка колонтитулов/номеров страниц, T7).
 
     Возвращает список страниц; каждая страница — текст её строк плюс таблицы.
+    Строки оглавлений с отточиями отбрасываются, немецкие переносы слов
+    склеиваются (dehyphenate_german) до normalize_text.
     """
     if isinstance(file_obj, str):
         with open(file_obj, "rb") as f:
@@ -117,7 +162,8 @@ def _extract_pdf_pages(file_obj, extract_tables: bool = True) -> list[str]:
     page_tables: list[list[str]] = []
     for page in doc:
         raw = page.get_text("text") or ""
-        pages_lines.append([ln.strip() for ln in raw.splitlines() if ln.strip()])
+        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        pages_lines.append([ln for ln in lines if not _is_toc_leader_line(ln)])
         tables: list[str] = []
         if extract_tables:
             try:
@@ -131,7 +177,7 @@ def _extract_pdf_pages(file_obj, extract_tables: bool = True) -> list[str]:
     cleaned = _strip_page_furniture(pages_lines)
     pages: list[str] = []
     for lines, tables in zip(cleaned, page_tables):
-        pages.append("\n".join(list(lines) + list(tables)))
+        pages.append(_compose_page_text(lines, tables))
     return pages
 
 

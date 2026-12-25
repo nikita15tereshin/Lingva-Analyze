@@ -342,8 +342,13 @@ def save_verified_compare_items(
 
 # --- Двухшаговый LLM-контур: Discovery (шаг A) + Grounding/Verification (шаг B) ---
 
-# relation_type для пар: лексический эквивалент или функциональный аналог.
-_DISCOVERY_RELATION_TYPES = ("lexical_equivalent", "functional_equivalent")
+# relation_type для пар Discovery: лексический эквивалент, функциональный
+# аналог или концептуальное пересечение (без полной эквивалентности).
+_DISCOVERY_RELATION_TYPES = (
+    "lexical_equivalent",
+    "functional_equivalent",
+    "conceptual_overlap",
+)
 # Полная таксономия типов соответствий (T5). Значения в нижнем регистре и
 # совместимы с существующими relation_type (lexical/functional_equivalent).
 RELATION_TYPES = (
@@ -362,16 +367,75 @@ _LLM_TEMPERATURE = 0.0
 # Второй батч Discovery: редкие уникальные + служебные термины (T3/T4).
 # Меньше, чтобы не терять середину списка во внимании модели.
 _RARE_TERMS_PER_SIDE = 120
+# Ядро Discovery бьётся на чанки не больше этого размера на сторону.
+_DISCOVERY_CORE_CHUNK = 140
 
 
-def _call_llm(llm_call, prompt: str) -> str:
+class CompareCancelled(Exception):
+    """Сравнение отменено пользователем (проверка is_cancelled между батчами)."""
+
+
+def _check_cancelled(is_cancelled) -> None:
+    """Прервать LLM-контур, если пользователь запросил отмену задачи."""
+    if is_cancelled is not None and is_cancelled():
+        raise CompareCancelled("Сравнение отменено пользователем")
+
+
+def _notify(progress, stage: str, done: int, total: int) -> None:
+    """Сообщить о прогрессе (stage, done, total); без колбэка — no-op."""
+    if progress is None:
+        return
+    try:
+        progress(stage, done, total)
+    except Exception:
+        pass  # индикация прогресса не должна ронять сравнение
+
+
+def _call_llm(llm_call, prompt: str, on_retry=None) -> str:
     """Вызов LLM для Discovery/Verification с фиксированной temperature=0.
 
     Если передан llm_call (тесты/инъекция), вызываем его как есть без kwargs.
+    on_retry прокидывается в complete_once только когда задан, чтобы не ломать
+    простые моки/инъекции с сигнатурой (prompt, temperature).
     """
     if llm_call is not None:
         return llm_call(prompt)
+    if on_retry is not None:
+        return complete_once(
+            prompt, temperature=_LLM_TEMPERATURE, on_retry=on_retry,
+        )
     return complete_once(prompt, temperature=_LLM_TEMPERATURE)
+
+
+def _is_invalid_json(parsed: object) -> bool:
+    """Пустой/невалидный JSON-объект: только {"raw_response": ...} или пусто."""
+    return (
+        not isinstance(parsed, dict)
+        or not parsed
+        or set(parsed.keys()) <= {"raw_response"}
+    )
+
+
+def _call_llm_json(llm_call, prompt: str, on_retry=None, context: str = "") -> dict:
+    """LLM-вызов + разбор JSON с одним повтором при битом ответе.
+
+    Если ответ непустой, а _parse_json_response не смог собрать JSON-объект,
+    делаем ровно один повторный вызов того же батча (с warning в лог) и не
+    роняем остальные батчи.
+    """
+    raw = _call_llm(llm_call, prompt, on_retry=on_retry)
+    parsed = _parse_json_response(raw)
+    if raw.strip() and _is_invalid_json(parsed):
+        suffix = f" [{context}]" if context else ""
+        print(
+            f"[LLM] WARNING: невалидный JSON в ответе{suffix} "
+            f"(len={len(raw)}), повторный вызов того же батча"
+        )
+        raw = _call_llm(llm_call, prompt, on_retry=on_retry)
+        parsed = _parse_json_response(raw)
+    if isinstance(parsed, dict):
+        return parsed
+    return {"raw_response": raw}
 
 
 def _is_discovery_term(value: str | None) -> bool:
@@ -391,67 +455,224 @@ def build_discovery_payload(
     батчем добавляются редкие уникальные термины (distinctive_overflow_a/b) и
     служебные слова/аббревиатуры (function_words), чтобы LLM-контур не терял
     редкие правовые/ведомственные термины (T3/T4). Никакого эмбеддера не нужно.
+
+    Дополнительно к прежним полям возвращает:
+    - core_terms_a/b — ядро (distinctive_a/b) без редкого слоя;
+    - rare_terms_a/b — редкий/служебный слой (overflow + function_words);
+    - surface_to_lemma_a/b — обратную карту «поверхностная форма -> лемма»:
+      LLM отвечает формой из payload, а в индексе БД лежит лемма (в т.ч.
+      усечённая spaCy: Kraftwag <- Kraftwagen), поэтому Grounding резолвит
+      термин сначала по лемме, затем по этой карте.
     """
     sem = res.get("semantic_candidates") or {}
 
     def _term(item: dict) -> str:
+        """Термин payload: лемма, если она есть среди словоформ, иначе форма.
+
+        Лемма сохраняется, когда реально встречается среди word_forms
+        (case-insensitive): подмена на поверхностную форму теряла пары в
+        Grounding. Подмена на частотную/первую словоформу нужна только для
+        усечённых spaCy-лемм (Kraftwag -> Kraftwagen).
+        """
         lemma = _clean_term(item.get("lemma") or "")
+        forms = [
+            _clean_term(form) for form in (item.get("word_forms") or [])
+        ]
+        forms = [form for form in forms if form]
+        if not lemma:
+            return forms[0] if forms else ""
+        lemma_low = lemma.lower()
+        for form in forms:
+            if form.lower() == lemma_low:
+                return lemma  # лемма встречается в тексте — не подменяем
+        return forms[0] if forms else lemma
+
+    def _record_surface(
+        mapping: dict[str, str], term: str, item: dict,
+    ) -> None:
+        lemma = _clean_term(item.get("lemma") or "")
+        if not lemma:
+            return
+        if term.lower() != lemma.lower():
+            mapping.setdefault(term.lower(), lemma)
         for form in item.get("word_forms") or []:
             surface = _clean_term(form)
             if surface and surface.lower() != lemma.lower():
-                return surface  # частотная исходная форма вместо обрубленной леммы
-        return lemma
+                mapping.setdefault(surface.lower(), lemma)
 
-    def _collect(key: str, sample_key: str) -> list[str]:
+    def _collect(
+        key: str, sample_key: str, mapping: dict[str, str],
+    ) -> list[str]:
         terms: list[str] = []
-        for item in sem.get(key) or []:
-            if isinstance(item, dict):
-                term = _term(item)
-                if _is_discovery_term(term) and term not in terms:
-                    terms.append(term)
-        if not terms:
-            for item in res.get(sample_key) or []:
+        for source in (sem.get(key) or [], res.get(sample_key) or []):
+            for item in source:
                 if isinstance(item, dict):
                     term = _term(item)
                     if _is_discovery_term(term) and term not in terms:
                         terms.append(term)
+                        _record_surface(mapping, term, item)
+            if terms:
+                break
         if max_terms_per_side and max_terms_per_side > 0:
             terms = terms[:max_terms_per_side]
         return terms
 
-    def _collect_rare(overflow_key: str) -> list[str]:
+    def _collect_rare(overflow_key: str, mapping: dict[str, str]) -> list[str]:
         terms: list[str] = []
         for item in sem.get(overflow_key) or []:
             if isinstance(item, dict):
                 term = _term(item)
                 if _is_discovery_term(term) and term not in terms:
                     terms.append(term)
+                    _record_surface(mapping, term, item)
         for item in res.get("function_words") or []:
             if isinstance(item, dict):
                 term = _term(item)
                 if _is_discovery_term(term) and term not in terms:
                     terms.append(term)
+                    _record_surface(mapping, term, item)
         if rare_terms_per_side and rare_terms_per_side > 0:
             terms = terms[:rare_terms_per_side]
         return terms
 
-    terms_a = _collect("distinctive_a", "unique_a_sample")
-    terms_b = _collect("distinctive_b", "unique_b_sample")
-    for term in _collect_rare("distinctive_overflow_a"):
-        if term not in terms_a:
-            terms_a.append(term)
-    for term in _collect_rare("distinctive_overflow_b"):
-        if term not in terms_b:
-            terms_b.append(term)
+    surface_a: dict[str, str] = {}
+    surface_b: dict[str, str] = {}
+    core_a = _collect("distinctive_a", "unique_a_sample", surface_a)
+    core_b = _collect("distinctive_b", "unique_b_sample", surface_b)
+    rare_a = _collect_rare("distinctive_overflow_a", surface_a)
+    rare_b = _collect_rare("distinctive_overflow_b", surface_b)
+    core_low_a = {term.lower() for term in core_a}
+    core_low_b = {term.lower() for term in core_b}
+    rare_a = [term for term in rare_a if term.lower() not in core_low_a]
+    rare_b = [term for term in rare_b if term.lower() not in core_low_b]
 
     doc_a = res.get("doc_a") or {}
     doc_b = res.get("doc_b") or {}
     return {
         "country_a": (doc_a.get("country") or "").strip().upper(),
         "country_b": (doc_b.get("country") or "").strip().upper(),
-        "terms_a": terms_a,
-        "terms_b": terms_b,
+        "terms_a": core_a + rare_a,
+        "terms_b": core_b + rare_b,
+        "core_terms_a": core_a,
+        "core_terms_b": core_b,
+        "rare_terms_a": rare_a,
+        "rare_terms_b": rare_b,
+        "surface_to_lemma_a": surface_a,
+        "surface_to_lemma_b": surface_b,
     }
+
+
+def _dedupe_terms(terms: list[str]) -> list[str]:
+    """Дедупликация терминов (case-insensitive) с сохранением порядка."""
+    seen: set[str] = set()
+    result: list[str] = []
+    for term in terms or []:
+        if not isinstance(term, str):
+            continue
+        key = term.strip().lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        result.append(term)
+    return result
+
+
+def _chunk_terms(
+    terms: list[str], size: int = _DISCOVERY_CORE_CHUNK,
+) -> list[list[str]]:
+    return [terms[i:i + size] for i in range(0, len(terms), size)]
+
+
+def build_discovery_batches(payload: dict) -> list[dict]:
+    """Разбить payload Discovery на детерминированные батчи LLM-вызовов.
+
+    Полные дедуплицированные списки сторон: all_a = core_terms_a +
+    rare_terms_a, all_b = core_terms_b + rare_terms_b (для legacy-payload без
+    слоёв — terms_a / terms_b).
+
+    - Малые документы (<= _DISCOVERY_CORE_CHUNK терминов на сторону): ровно
+      один батч focus_side="BOTH" со всеми терминами обеих сторон.
+    - Большие: перекрёстные симметричные проходы без слепых зон:
+      A->B — чанки all_a (<=140), в каждом батче terms_b = ВЕСЬ all_b,
+      focus_side="A"; B->A — чанки all_b (<=140), в каждом terms_a = ВЕСЬ
+      all_a, focus_side="B". Редкий термин одной стороны всегда попадает в
+      один промпт со всеми терминами другой стороны.
+    """
+    payload = payload or {}
+    country_a = payload.get("country_a") or ""
+    country_b = payload.get("country_b") or ""
+    if "core_terms_a" in payload or "core_terms_b" in payload:
+        rare_a = list(payload.get("rare_terms_a") or [])[:_RARE_TERMS_PER_SIDE]
+        rare_b = list(payload.get("rare_terms_b") or [])[:_RARE_TERMS_PER_SIDE]
+        all_a = _dedupe_terms(list(payload.get("core_terms_a") or []) + rare_a)
+        all_b = _dedupe_terms(list(payload.get("core_terms_b") or []) + rare_b)
+    else:
+        all_a = _dedupe_terms(list(payload.get("terms_a") or []))
+        all_b = _dedupe_terms(list(payload.get("terms_b") or []))
+    if not (all_a or all_b):
+        return []
+
+    def _batch(terms_a: list[str], terms_b: list[str], focus_side: str) -> dict:
+        return {
+            "country_a": country_a,
+            "country_b": country_b,
+            "terms_a": terms_a,
+            "terms_b": terms_b,
+            "focus_side": focus_side,
+        }
+
+    if (
+        len(all_a) <= _DISCOVERY_CORE_CHUNK
+        and len(all_b) <= _DISCOVERY_CORE_CHUNK
+    ):
+        return [_batch(all_a, all_b, "BOTH")]
+
+    batches: list[dict] = []
+    for chunk in _chunk_terms(all_a):
+        batches.append(_batch(chunk, all_b, "A"))
+    for chunk in _chunk_terms(all_b):
+        batches.append(_batch(all_a, chunk, "B"))
+    return batches
+
+
+def _merge_discovery_results(parts: list[dict]) -> dict:
+    """Слить ответы батчей Discovery с дедупликацией до Grounding.
+
+    Пары дедуплицируются по (lemma_a.lower(), lemma_b.lower()), регионализмы —
+    по (side, lemma.lower()). При дубле остаётся элемент с большей confidence
+    (при равенстве — первый встретившийся), порядок детерминированный.
+    """
+    pairs: dict[tuple[str, str], dict] = {}
+    regionalisms: dict[tuple[str, str], dict] = {}
+
+    def _conf(item: dict) -> float:
+        try:
+            return float(item.get("confidence") or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    for part in parts:
+        for item in (part or {}).get("pairs") or []:
+            if not isinstance(item, dict):
+                continue
+            key = (
+                str(item.get("lemma_a") or "").lower(),
+                str(item.get("lemma_b") or "").lower(),
+            )
+            prev = pairs.get(key)
+            if prev is None or _conf(item) > _conf(prev):
+                pairs[key] = item
+        for item in (part or {}).get("regionalisms") or []:
+            if not isinstance(item, dict):
+                continue
+            key = (
+                str(item.get("side") or "").upper(),
+                str(item.get("lemma") or "").lower(),
+            )
+            prev = regionalisms.get(key)
+            if prev is None or _conf(item) > _conf(prev):
+                regionalisms[key] = item
+    return {"pairs": list(pairs.values()), "regionalisms": list(regionalisms.values())}
 
 
 def _norm_relation_type(value: object) -> str:
@@ -534,12 +755,33 @@ def _normalize_discovery_result(parsed: dict) -> dict:
 
 
 def _discovery_prompt(payload: dict) -> str:
+    focus_side = str(payload.get("focus_side") or "BOTH").strip().upper()
+    if focus_side == "A":
+        focus_lines = [
+            "ФОКУС БАТЧА: terms_a. Проверь КАЖДЫЙ термин из terms_a на эквивалент "
+            "среди ВСЕХ терминов terms_b (список B приведён полностью).",
+            "Односторонние regionalisms в этом батче выводи ТОЛЬКО для стороны 'A' "
+            "(side='A', lemma строго из terms_a); сторона B обрабатывается в другом батче.",
+        ]
+        regional_side_line = "- side: только 'A' (фокус батча); lemma строго из terms_a;"
+    elif focus_side == "B":
+        focus_lines = [
+            "ФОКУС БАТЧА: terms_b. Проверь КАЖДЫЙ термин из terms_b на эквивалент "
+            "среди ВСЕХ терминов terms_a (список A приведён полностью).",
+            "Односторонние regionalisms в этом батче выводи ТОЛЬКО для стороны 'B' "
+            "(side='B', lemma строго из terms_b); сторона A обрабатывается в другом батче.",
+        ]
+        regional_side_line = "- side: только 'B' (фокус батча); lemma строго из terms_b;"
+    else:
+        focus_lines = []
+        regional_side_line = "- side: 'A' или 'B'; lemma строго из списка соответствующей стороны;"
     lines = [
         "Ты эксперт по немецкоязычным официально-деловым документам (DE, AT, CH).",
         f"Документ A — страна {payload.get('country_a') or 'не указана'}, "
         f"документ B — страна {payload.get('country_b') or 'не указана'}.",
         "Ниже два очищенных списка дистинктивных терминов: terms_a (только A) и terms_b (только B).",
         "",
+        *([*focus_lines, ""] if focus_lines else []),
         "Задача A (pairs): найди эквиваленты между A и B. ВАЖНО: нужна ПОЛНОТА (recall) — "
         "не ограничивайся 4-5 примерами, вытащи ВСЕ правдоподобные региональные (DE/AT/CH) "
         "и страновые правовые/институциональные эквиваленты между списком A и списком B. "
@@ -550,13 +792,17 @@ def _discovery_prompt(payload: dict) -> str:
         f"- relation_type строго из {list(_DISCOVERY_RELATION_TYPES)}: "
         "lexical_equivalent — региональные варианты одного слова "
         "(например, Velo <-> Fahrrad, Nachtessen <-> Abendessen); "
-        "functional_equivalent — страновые законы/ведомства одной сферы;",
+        "functional_equivalent — страновые законы/ведомства одной сферы; "
+        "conceptual_overlap — понятия лишь частично пересекаются по смыслу "
+        "и не являются полными эквивалентами;",
         "- ОТКЛОНЯЙ общенемецкие стилистические синонимы, одинаково употребимые во всех "
         "странах DACH (например, Sofa <-> Couch): нужны строго региональные варианты "
         "DE/AT/CH и страновые правовые/институциональные аналоги одной сферы;",
         "- не дублируй одну и ту же пару в разных словоформах/регистре: выбирай одну "
         "базовую пару (lemma_a, lemma_b);",
         "- поля: lemma_a, lemma_b, relation_type, concept, meaning, confidence (0..1), comment.",
+        "- Язык: concept, meaning и comment пиши СТРОГО на русском; немецкие "
+        "термины — только в lemma_a/lemma_b.",
         "",
         "ВАЖНО про страновые законы и институты: прежде чем отправлять их в regionalisms, "
         "проверь, нет ли аналогичного закона/института того же профиля на второй стороне. "
@@ -567,7 +813,7 @@ def _discovery_prompt(payload: dict) -> str:
         "Задача B (regionalisms): найди ВСЕ характерные региональные/страновые слова и "
         "аббревиатуры документа A и B, у которых НЕТ аналога во втором документе "
         "(например, локальные ведомственные/правовые термины одной страны).",
-        "- side: 'A' или 'B'; lemma строго из списка соответствующей стороны;",
+        regional_side_line,
         "- country: DE | AT | CH; meaning — немецкий эквивалент; confidence (0..1); comment.",
         "",
         "Верни ТОЛЬКО валидный JSON-объект без пояснений вида:",
@@ -578,14 +824,40 @@ def _discovery_prompt(payload: dict) -> str:
     return "\n".join(lines)
 
 
-def discover_compare_candidates(payload: dict, llm_call=None) -> dict:
-    """Шаг A (Discovery): один LLM-вызов, строгий JSON pairs + regionalisms."""
+def discover_compare_candidates(
+    payload: dict,
+    llm_call=None,
+    progress=None,
+    on_retry=None,
+    is_cancelled=None,
+) -> dict:
+    """Шаг A (Discovery): батчевые LLM-вызовы, строгий JSON pairs + regionalisms.
+
+    Кандидаты делятся на детерминированные слои/чанки (build_discovery_batches),
+    результаты сливаются с дедупликацией по (lemma_a.lower(), lemma_b.lower()) и
+    (side, lemma.lower()) до Grounding. Малый payload — ровно один LLM-вызов.
+    Перед каждым батчем проверяется is_cancelled(); on_retry прокидывается в
+    complete_once; битый JSON повторяется один раз.
+    """
     payload = payload or {}
-    if not (payload.get("terms_a") or payload.get("terms_b")):
+    batches = [
+        batch for batch in build_discovery_batches(payload)
+        if batch.get("terms_a") or batch.get("terms_b")
+    ]
+    if not batches:
         return {"pairs": [], "regionalisms": []}
-    raw = _call_llm(llm_call, _discovery_prompt(payload))
-    parsed = _parse_json_response(raw)
-    return _normalize_discovery_result(parsed)
+    total = len(batches)
+    parts: list[dict] = []
+    for index, batch in enumerate(batches, start=1):
+        _check_cancelled(is_cancelled)
+        _notify(progress, "discovery", index - 1, total)
+        parsed = _call_llm_json(
+            llm_call, _discovery_prompt(batch), on_retry=on_retry,
+            context=f"discovery {index}/{total}",
+        )
+        parts.append(_normalize_discovery_result(parsed))
+        _notify(progress, "discovery", index, total)
+    return _merge_discovery_results(parts)
 
 
 def _index_lemma_map(index: dict | None) -> dict[str, str]:
@@ -608,12 +880,225 @@ def _ctx_for(contexts: dict | None, lemma: str) -> list[str]:
     return [text for text in texts if text][:2]
 
 
+def _resolve_grounded_lemma(
+    term: str | None,
+    lemma_map: dict[str, str],
+    surface_map: dict[str, str] | None = None,
+) -> str | None:
+    """Реальная лемма БД для термина LLM: по лемме, при промахе — по словоформе.
+
+    LLM отвечает поверхностной формой из payload (или усечённой spaCy-леммой),
+    поэтому при промахе по map лемм смотрим surface_to_lemma -> лемма -> map,
+    чтобы вернуть именно реальную лемму БД.
+    """
+    key = _clean_term(term or "").lower()
+    if not key:
+        return None
+    real = lemma_map.get(key)
+    if real:
+        return real
+    mapped = (surface_map or {}).get(key)
+    if mapped:
+        return lemma_map.get(mapped.lower())
+    return None
+
+
+# Немецкие флективные суффиксы: отличают словоформы одной лексемы от пары
+# разных слов (Fahrrad -> Fahrrädern, Kraftwage -> Kraftwagen, Verstoß -> Verstöße,
+# Tatverdächtige -> Tatverdächtiger).
+_INFLECTION_SUFFIXES = frozenset({"e", "n", "en", "er", "ern", "es", "s", "em", "r"})
+
+# Сбалансированно-общие леммы: слово есть в обоих документах и не является
+# резко асимметричным по относительной частоте (тот же порог 5x, что в отборе
+# дистинктивных терминов).
+_BALANCED_SHARED_MIN_LEN = 4
+_BALANCED_SHARED_MAX_RATIO = 5.0
+
+
+def _normalize_inflection_form(value: str) -> str:
+    """Lower + ß->ss + umlaut-folding (ä->a, ö->o, ü->u) для сравнения лексем."""
+    text = (value or "").strip().lower()
+    text = text.replace("ß", "ss")
+    text = text.replace("ä", "a").replace("ö", "o").replace("ü", "u")
+    return text
+
+
+def _is_inflectional_same_lexeme(lemma_a: str, lemma_b: str) -> bool:
+    """Пара — словоформы одной лексемы, а не разные термины.
+
+    True, если нормализованные строки равны (Verstoß/Verstoss — орфография, не
+    семантическая пара) либо одна является префиксом другой при длине префикса
+    >= 4, а остаток — немецкая флексия из _INFLECTION_SUFFIXES (Fahrrad <->
+    Fahrrädern, Kraftwage <-> Kraftwagen, Tatverdächtige <-> Tatverdächtiger,
+    Dunkelfeldstudi <-> Dunkelfeldstudie).
+    Реальные пары (Kasse/Kassa, Drohung/Bedrohung, Januar/Jänner) не отсекаются.
+    """
+    a = _normalize_inflection_form(lemma_a)
+    b = _normalize_inflection_form(lemma_b)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
+    if len(shorter) < 4 or not longer.startswith(shorter):
+        return False
+    return longer[len(shorter):] in _INFLECTION_SUFFIXES
+
+
+def _item_confidence(item: dict) -> float:
+    try:
+        return float(item.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _balanced_shared_lemmas(index_a: dict, index_b: dict) -> set[str]:
+    """Общие леммы обоих документов без резкой частотной асимметрии.
+
+    Лемма (длина >= 4) присутствует в обоих документах и отношение её
+    относительных частот max/min < 5.0 — слово общеупотребимо на обеих
+    сторонах, а не страновой термин.
+    """
+    map_a = _index_lemma_map(index_a)
+    map_b = _index_lemma_map(index_b)
+    freq_a = _index_freq(index_a)
+    freq_b = _index_freq(index_b)
+    total_a = sum(freq_a.values()) or 1
+    total_b = sum(freq_b.values()) or 1
+    shared: set[str] = set()
+    for key in set(map_a) & set(map_b):
+        if len(key) < _BALANCED_SHARED_MIN_LEN:
+            continue
+        count_a = freq_a.get(key, 0)
+        count_b = freq_b.get(key, 0)
+        if count_a <= 0 or count_b <= 0:
+            continue
+        rel_a = count_a / total_a
+        rel_b = count_b / total_b
+        low, high = min(rel_a, rel_b), max(rel_a, rel_b)
+        if low <= 0:
+            continue
+        if high / low < _BALANCED_SHARED_MAX_RATIO:
+            shared.add(key)
+    return shared
+
+
+def _is_inflectional_variant_of_shared(
+    lemma: str, balanced_shared: set[str],
+) -> bool:
+    """Лемма — не входящий в balanced_shared инфлексионный двойник общего слова.
+
+    Ловит spaCy-артефакты лемматизации вроде «Häufigkeitszahle» при общем
+    «Häufigkeitszahl»; само общее слово и легитимные пары не затрагиваются.
+    """
+    key = (lemma or "").strip().lower()
+    if not key or key in balanced_shared:
+        return False
+    return any(
+        _is_inflectional_same_lexeme(key, common) for common in balanced_shared
+    )
+
+
+def _grounded_pair_rank(
+    item: dict, freq_a: dict[str, int], freq_b: dict[str, int],
+) -> tuple[float, int, int]:
+    """Ранг пары при дедупликации: confidence, контексты, суммарная частота."""
+    a = str(item.get("lemma_a") or "").lower()
+    b = str(item.get("lemma_b") or "").lower()
+    contexts = int(bool(item.get("context_a"))) + int(bool(item.get("context_b")))
+    freq_sum = int(freq_a.get(a, 0)) + int(freq_b.get(b, 0))
+    return (_item_confidence(item), contexts, freq_sum)
+
+
+def _dedupe_grounded_pairs(
+    pairs: list[dict], freq_a: dict[str, int], freq_b: dict[str, int],
+) -> list[dict]:
+    """Схлопнуть точные и инфлексионные почти-дубликаты пар после Grounding.
+
+    Две пары считаются одной, если обе стороны совпадают (case-insensitive)
+    либо являются флексиями одной лексемы (_is_inflectional_same_lexeme).
+    Остаётся запись с большим confidence; при равенстве — с заполненными
+    контекстами и большей суммарной частотой сторон в индексах.
+    """
+    result: list[dict] = []
+    for item in pairs:
+        a = str(item.get("lemma_a") or "")
+        b = str(item.get("lemma_b") or "")
+        match_index: int | None = None
+        for index, existing in enumerate(result):
+            existing_a = str(existing.get("lemma_a") or "")
+            existing_b = str(existing.get("lemma_b") or "")
+            same_a = (
+                existing_a.lower() == a.lower()
+                or _is_inflectional_same_lexeme(existing_a, a)
+            )
+            same_b = (
+                existing_b.lower() == b.lower()
+                or _is_inflectional_same_lexeme(existing_b, b)
+            )
+            if same_a and same_b:
+                match_index = index
+                break
+        if match_index is None:
+            result.append(item)
+            continue
+        if _grounded_pair_rank(item, freq_a, freq_b) > _grounded_pair_rank(
+            result[match_index], freq_a, freq_b,
+        ):
+            result[match_index] = item
+    return result
+
+
+def _dedupe_grounded_regional(regional: list[dict]) -> list[dict]:
+    """Схлопнуть регионализмы, резолвнутые в одну лемму БД, по (side, lemma)."""
+    best: dict[tuple[str, str], dict] = {}
+    order: list[tuple[str, str]] = []
+    for item in regional:
+        key = (
+            str(item.get("side") or "").strip().upper(),
+            str(item.get("lemma") or "").lower(),
+        )
+        previous = best.get(key)
+        if previous is None:
+            best[key] = item
+            order.append(key)
+        elif _item_confidence(item) > _item_confidence(previous):
+            best[key] = item
+    return [best[key] for key in order]
+
+
+def _load_surface_to_lemma(db: Session, doc_id: int) -> dict[str, str]:
+    """Обратная карта «словоформа -> лемма» документа из БД (для Grounding)."""
+    from src.db.models import LexicalIndex, Sentence, Token
+
+    mapping: dict[str, str] = {}
+    rows = (
+        db.query(Token.lemma, LexicalIndex.word_form)
+        .join(LexicalIndex, LexicalIndex.token_id == Token.id)
+        .join(Sentence, LexicalIndex.sentence_id == Sentence.id)
+        .filter(
+            Sentence.document_id == doc_id,
+            LexicalIndex.word_form.isnot(None),
+        )
+        .distinct()
+        .all()
+    )
+    for lemma, word_form in rows:
+        lemma_clean = _clean_term(lemma or "")
+        surface = _clean_term(word_form or "").lower()
+        if lemma_clean and surface and surface != lemma_clean.lower():
+            mapping.setdefault(surface, lemma_clean)
+    return mapping
+
+
 def ground_discovered_items(
     discovered: dict,
     index_a: dict,
     index_b: dict,
     contexts_a: dict | None = None,
     contexts_b: dict | None = None,
+    surface_to_lemma_a: dict[str, str] | None = None,
+    surface_to_lemma_b: dict[str, str] | None = None,
 ) -> dict:
     """Grounding: жёстко отсечь галлюцинации по реальным индексам БД.
 
@@ -624,22 +1109,41 @@ def ground_discovered_items(
     Для regionalisms дополнительно действует строгое правило: слово стороны A
     допускается как регионализм, только если его частота в документе B равна 0
     (и симметрично B -> freq_a == 0).
+
+    Перед Verification:
+    - отбрасываются пары с инфлексионным артефактом лемматизации общего слова
+      (balanced_shared: слово есть в обоих документах без резкой асимметрии);
+    - пары дедуплицируются по точному совпадению и инфлексионным почти-дублям
+      (остаётся большая confidence, затем контексты и суммарная частота);
+    - регионализмы дедуплицируются по (side, реальная лемма БД).
     """
     map_a = _index_lemma_map(index_a)
     map_b = _index_lemma_map(index_b)
     freq_a = _index_freq(index_a)
     freq_b = _index_freq(index_b)
+    balanced_shared = _balanced_shared_lemmas(index_a, index_b)
     grounded_pairs: list[dict] = []
     grounded_regional: list[dict] = []
     for item in (discovered or {}).get("pairs") or []:
         if not isinstance(item, dict):
             continue
-        real_a = map_a.get(_clean_term(item.get("lemma_a") or "").lower())
-        real_b = map_b.get(_clean_term(item.get("lemma_b") or "").lower())
+        real_a = _resolve_grounded_lemma(
+            item.get("lemma_a"), map_a, surface_to_lemma_a,
+        )
+        real_b = _resolve_grounded_lemma(
+            item.get("lemma_b"), map_b, surface_to_lemma_b,
+        )
         if not real_a or not real_b:
             continue
         if real_a.lower() == real_b.lower():
             continue  # различие только по регистру (например, POLIZEILICHE)
+        if _is_inflectional_same_lexeme(real_a, real_b):
+            continue  # словоформы одной лексемы (артефакт лемматизации), не пара
+        if (
+            _is_inflectional_variant_of_shared(real_a, balanced_shared)
+            or _is_inflectional_variant_of_shared(real_b, balanced_shared)
+        ):
+            continue  # артефакт общего слова (Häufigkeitszahle при Häufigkeitszahl)
         ctx_a = _ctx_for(contexts_a, real_a)
         ctx_b = _ctx_for(contexts_b, real_b)
         grounded_pairs.append({
@@ -657,8 +1161,10 @@ def ground_discovered_items(
         side = str(item.get("side") or "").strip().upper()
         if side not in ("A", "B"):
             continue
-        real = (map_a if side == "A" else map_b).get(
-            _clean_term(item.get("lemma") or "").lower()
+        real = _resolve_grounded_lemma(
+            item.get("lemma"),
+            map_a if side == "A" else map_b,
+            surface_to_lemma_a if side == "A" else surface_to_lemma_b,
         )
         if not real:
             continue
@@ -679,13 +1185,76 @@ def ground_discovered_items(
             "kind": "regional_word",
             "context": " | ".join(ctx),
         })
+    grounded_pairs = _dedupe_grounded_pairs(grounded_pairs, freq_a, freq_b)
+    grounded_regional = _dedupe_grounded_regional(grounded_regional)
     return {"pairs": grounded_pairs, "regionalisms": grounded_regional}
+
+
+# Пул кандидатных предложений на лемму перед детерминированным скорингом.
+_CONTEXT_POOL_SIZE = 15
+# Границы «связной прозы» и признаки табличной строки для выбора контекстов.
+_CONTEXT_MIN_PROSE_LEN = 40
+_CONTEXT_MAX_PROSE_LEN = 280
+_CONTEXT_DOTS_RE = re.compile(r"(?:\.{4,}|…{2,})")
+_CONTEXT_STRUCT_RE = re.compile(r"[;|•\t]")
+_CONTEXT_SENTENCE_END_RE = re.compile(r"[.!?]")
+
+
+def _context_score(text: str) -> float:
+    """Детерминированный скор контекста: связная проза лучше таблицы/заголовка.
+
+    Предпочитаем предложения 40–280 символов с высокой долей букв, без отточий,
+    с нормальной пунктуацией; штрафуем короткие обрывки заголовков и табличные
+    строки вида «A; B; 12 345» (доля цифр и `;|•` >= 30% либо >= 2 разделителя).
+    """
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return -100.0
+    compact = re.sub(r"\s+", "", cleaned)
+    n_chars = max(1, len(compact))
+    letters = sum(1 for ch in compact if ch.isalpha())
+    digits = sum(1 for ch in compact if ch.isdigit())
+    structural = len(_CONTEXT_STRUCT_RE.findall(cleaned))
+    letter_ratio = letters / n_chars
+    noise_ratio = (digits + structural) / n_chars
+
+    score = 0.0
+    if _CONTEXT_MIN_PROSE_LEN <= len(cleaned) <= _CONTEXT_MAX_PROSE_LEN:
+        score += 2.0
+    elif len(cleaned) < _CONTEXT_MIN_PROSE_LEN:
+        score -= 1.5
+    else:
+        score -= 0.5
+    if letter_ratio >= 0.6:
+        score += 0.6
+    elif letter_ratio < 0.5:
+        score -= 1.0
+    if noise_ratio < 0.3:
+        score += 1.0
+    else:
+        score -= 2.0
+    if structural >= 2:
+        score -= 1.5  # табличная строка «A; B; 12 345»
+    if _CONTEXT_DOTS_RE.search(cleaned):
+        score -= 2.0  # отточия оглавления
+    if _CONTEXT_SENTENCE_END_RE.search(cleaned):
+        score += 0.4
+    if cleaned[-1] in ".!?":
+        score += 0.2
+    return round(score, 4)
 
 
 def fetch_contexts_for_lemmas(
     db: Session, doc_id: int, lemmas: list[str], max_contexts: int = 2,
+    pool_size: int = _CONTEXT_POOL_SIZE,
 ) -> dict[str, list[str]]:
-    """Реальные предложения-контексты из БД по леммам документа (батчами)."""
+    """Лучшие реальные предложения-контексты из БД по леммам документа.
+
+    По каждой лемме набирается пул до pool_size кандидатов (в порядке
+    предложений документа), затем детерминированный скоринг _context_score:
+    связная проза предпочитается заголовкам и табличным строкам; при равном
+    скоре сохраняется порядок (sentence_number, position).
+    """
     from src.db.models import LexicalIndex, Sentence, Token
 
     result: dict[str, list[str]] = {}
@@ -706,12 +1275,32 @@ def fetch_contexts_for_lemmas(
             .order_by(Token.lemma, Sentence.sentence_number, LexicalIndex.position)
             .all()
         )
-        for lemma, _sent_num, _pos, text in rows:
+        pools: dict[str, list[tuple[int, int, str]]] = {}
+        seen: dict[str, set[str]] = {}
+        for lemma, sent_num, pos, text in rows:
             key = (lemma or "").lower()
-            bucket = result.setdefault(key, [])
             cleaned = (text or "").strip()
-            if cleaned and cleaned not in bucket and len(bucket) < max_contexts:
-                bucket.append(cleaned)
+            if not cleaned:
+                continue
+            bucket = pools.setdefault(key, [])
+            bucket_seen = seen.setdefault(key, set())
+            if cleaned in bucket_seen or len(bucket) >= pool_size:
+                continue
+            bucket_seen.add(cleaned)
+            bucket.append((int(sent_num or 0), int(pos or 0), cleaned))
+        limit = max(1, int(max_contexts or 1))
+        for key, candidates in pools.items():
+            ranked = sorted(
+                range(len(candidates)),
+                key=lambda i: (
+                    -_context_score(candidates[i][2]),
+                    candidates[i][0],
+                    candidates[i][1],
+                    i,
+                ),
+            )
+            chosen = sorted(ranked[:limit])
+            result[key] = [candidates[i][2] for i in chosen]
     return result
 
 
@@ -723,10 +1312,23 @@ def ground_discovered_items_from_db(
     doc_a_id: int,
     doc_b_id: int,
     max_contexts: int = 2,
+    surface_to_lemma_a: dict[str, str] | None = None,
+    surface_to_lemma_b: dict[str, str] | None = None,
 ) -> dict:
-    """Grounding с подгрузкой реальных контекстов из БД (по 2 предложения)."""
+    """Grounding с подгрузкой реальных контекстов из БД (по 2 лучших предложения).
+
+    Обратные карты surface -> lemma собираются из payload и дополняются
+    словоформами LexicalIndex документа, чтобы термин LLM (поверхностная форма
+    или усечённая лемма) резолвился в реальную лемму БД.
+    """
     map_a = _index_lemma_map(index_a)
     map_b = _index_lemma_map(index_b)
+    surf_a = dict(surface_to_lemma_a or {})
+    surf_b = dict(surface_to_lemma_b or {})
+    for key, value in _load_surface_to_lemma(db, doc_a_id).items():
+        surf_a.setdefault(key, value)
+    for key, value in _load_surface_to_lemma(db, doc_b_id).items():
+        surf_b.setdefault(key, value)
     needed_a: list[str] = []
     needed_b: list[str] = []
 
@@ -737,22 +1339,176 @@ def ground_discovered_items_from_db(
     for item in (discovered or {}).get("pairs") or []:
         if not isinstance(item, dict):
             continue
-        _add(needed_a, map_a.get(_clean_term(item.get("lemma_a") or "").lower()))
-        _add(needed_b, map_b.get(_clean_term(item.get("lemma_b") or "").lower()))
+        _add(needed_a, _resolve_grounded_lemma(item.get("lemma_a"), map_a, surf_a))
+        _add(needed_b, _resolve_grounded_lemma(item.get("lemma_b"), map_b, surf_b))
     for item in (discovered or {}).get("regionalisms") or []:
         if not isinstance(item, dict):
             continue
         side = str(item.get("side") or "").strip().upper()
-        lemma = _clean_term(item.get("lemma") or "").lower()
         if side == "A":
-            _add(needed_a, map_a.get(lemma))
+            _add(needed_a, _resolve_grounded_lemma(item.get("lemma"), map_a, surf_a))
         elif side == "B":
-            _add(needed_b, map_b.get(lemma))
+            _add(needed_b, _resolve_grounded_lemma(item.get("lemma"), map_b, surf_b))
     contexts_a = fetch_contexts_for_lemmas(db, doc_a_id, needed_a, max_contexts)
     contexts_b = fetch_contexts_for_lemmas(db, doc_b_id, needed_b, max_contexts)
     return ground_discovered_items(
-        discovered, index_a, index_b, contexts_a, contexts_b,
+        discovered, index_a, index_b, contexts_a, contexts_b, surf_a, surf_b,
     )
+
+
+
+# --- Детерминированный фильтр доменов/гео (организации НЕ трогаем) ----------
+
+_DOMAIN_RE = re.compile(
+    r"(?:www\.|[a-z0-9-]+\.(?:at|ch|de|com|org|net|eu|info)\b|https?://)",
+    re.IGNORECASE,
+)
+
+# Страны/столицы/земли/кантоны DACH: пары вида «страна <-> страна»
+# (Deutschland <-> Österreich) отсекаются детерминированно. Организации и ведомства
+# (BKA, DSN, BfV, ...) сюда НЕ входят: их эквивалентность проверяет только LLM,
+# иначе фильтр снесёт валидные пары BKA <-> BK, BfV <-> DSN.
+_GEO_NAMES = frozenset({
+    "bayern",
+    "deutschland",
+    "österreich",
+    "osterreich",
+    "schweiz",
+    "germany",
+    "austria",
+    "switzerland",
+    "liechtenstein",
+    "deutsch",
+    "österreicher",
+    "schweizer",
+    "berlin",
+    "wien",
+    "bern",
+    "vaduz",
+    "münchen",
+    "munchen",
+    "hamburg",
+    "zürich",
+    "zurich",
+    "genf",
+    "salzburg",
+    "graz",
+    "linz",
+    "innsbruck",
+    "basel",
+    "luzern",
+    "stuttgart",
+    "köln",
+    "koln",
+    "frankfurt",
+    "dresden",
+    "leipzig",
+    "hannover",
+    "bremen",
+    "düsseldorf",
+    "dusseldorf",
+    "nürnberg",
+    "baden",
+    "hessen",
+    "niedersachsen",
+    "baden-württemberg",
+    "baden-wurttemberg",
+    "nordrhein-westfalen",
+    "sachsen",
+    "thüringen",
+    "thuringen",
+    "brandenburg",
+    "mecklenburg-vorpommern",
+    "saarland",
+    "schleswig-holstein",
+    "rheinland-pfalz",
+    "sachsen-anhalt",
+    "niederösterreich",
+    "oberösterreich",
+    "steiermark",
+    "kärnten",
+    "karnten",
+    "tirol",
+    "vorarlberg",
+    "burgenland",
+    "uri",
+    "schwyz",
+    "obwalden",
+    "nidwalden",
+    "glarus",
+    "zug",
+    "freiburg",
+    "solothurn",
+    "basel-stadt",
+    "basel-landschaft",
+    "schaffhausen",
+    "appenzell",
+    "st. gallen",
+    "graubünden",
+    "graubunden",
+    "aargau",
+    "thurgau",
+    "tessin",
+    "waadt",
+    "wallis",
+    "neuenburg",
+    "jura",
+})
+
+
+def _term_is_domain(term: str) -> bool:
+    """Похоже ли значение на домен/URL (www.*, *.at, https://...)."""
+    return bool(_DOMAIN_RE.search(term or ""))
+
+
+def _apply_deterministic_filters(grounded: dict) -> tuple[dict, list[dict]]:
+    """Детерминированный отсев очевидного шума до Verification.
+
+    Только общие, детерминированные случаи:
+    - домен/URL на любой стороне;
+    - пара «страна/город/земля <-> страна/город/земля».
+
+    Организации/ведомства здесь НЕ отсекаются. Возвращает
+    (отфильтрованный grounded, список отсечённых с reason).
+    """
+    kept_pairs: list[dict] = []
+    kept_regional: list[dict] = []
+    rejected: list[dict] = []
+
+    def _reject(kind: str, item: dict, reason: str) -> None:
+        rejected.append({
+            "type": kind,
+            "lemma_a": _clean_term(item.get("lemma_a") or ""),
+            "lemma_b": _clean_term(item.get("lemma_b") or ""),
+            "lemma": _clean_term(item.get("lemma") or ""),
+            "relation_type": item.get("relation_type") or "",
+            "country": item.get("country") or "",
+            "meaning": (item.get("meaning") or "").strip(),
+            "comment": reason,
+        })
+
+    for item in (grounded or {}).get("pairs") or []:
+        a = _clean_term(item.get("lemma_a") or "").lower()
+        b = _clean_term(item.get("lemma_b") or "").lower()
+        if _term_is_domain(item.get("lemma_a") or "") or _term_is_domain(item.get("lemma_b") or ""):
+            _reject("pair", item, "детерминированный фильтр: домен/URL")
+            continue
+        if a in _GEO_NAMES and b in _GEO_NAMES:
+            _reject("pair", item, "детерминированный фильтр: гео-пара (страна/город/земля)")
+            continue
+        kept_pairs.append(item)
+
+    for item in (grounded or {}).get("regionalisms") or []:
+        lem = _clean_term(item.get("lemma") or "").lower()
+        if _term_is_domain(item.get("lemma") or ""):
+            _reject("regionalism", item, "детерминированный фильтр: домен/URL")
+            continue
+        if lem in _GEO_NAMES:
+            _reject("regionalism", item, "детерминированный фильтр: гео-имя")
+            continue
+        kept_regional.append(item)
+
+    return {"pairs": kept_pairs, "regionalisms": kept_regional}, rejected
 
 
 def _verification_prompt(batch: list[dict]) -> str:
@@ -782,17 +1538,38 @@ def _verification_prompt(batch: list[dict]) -> str:
         "ЗАПРЕЩЕНО подтверждать пары «объект/вещество <-> закон/ведомство» (например, "
         "Abfall <-> Umweltgesetz) как functional_equivalent или lexical_equivalent — "
         "всегда verified=false.",
+        "ЗАПРЕЩЕНО подтверждать пары «дериваты / разные части речи одного и того же "
+        "общенемецкого слова» (например, существительное и однокоренной глагол: "
+        "Prüfung <-> prüfen, Meldung <-> melden) — всегда verified=false; разная часть "
+        "речи допустима только для РАЗНЫХ региональных/юридических терминов одной роли.",
+        "ЗАПРЕЩЕНО подтверждать пары «аббревиатура <-> полная расшифровка того же "
+        "самого термина» (например, Abk. <-> Abkürzung, LKW <-> Lastkraftwagen), если "
+        "это не два разных национальных термина — всегда verified=false.",
+        "ЗАПРЕЩЕНО подтверждать пары законов/кодексов из РАЗНЫХ правовых сфер "
+        "(например, Bundesmeldegesetz (регистрация населения) <-> FPG "
+        "(Fremdenpolizeigesetz, миграция), Arzneimittelgesetz <-> Suchtmittelgesetz) "
+        "— всегда verified=false; функциональный аналог допустим только в одной "
+        "правовой сфере.",
         "ОТКЛОНЯЙ общенемецкие стилистические синонимы, одинаково употребимые во всех "
         "странах DACH (например, Sofa <-> Couch): нужны строго региональные варианты "
         "DE/AT/CH и страновые правовые/институциональные аналоги одной сферы.",
         "Для законов/ведомств одной правовой сферы в разных странах допускай "
         "functional_equivalent: если Discovery пометил пару как lexical_equivalent, "
-        "подтверди её и в comment укажи, что relation_type следует скорректировать на "
-        "functional_equivalent (не сноси пару целиком). Разная часть речи "
+        "подтверди её (verified=true) и уточни тип связи полем relation_type "
+        "(functional_equivalent или conceptual_overlap) — не сноси валидную пару "
+        "в verified=false только из-за неверного типа связи. Разная часть речи "
         "(NOUN <-> ADJ/PART) допустима, если по контекстам это одна и та же "
         "процессуальная/юридическая роль.",
+        "Необязательное поле relation_type в вердикте уточняет тип связи пары: "
+        "lexical_equivalent | functional_equivalent | conceptual_overlap; "
+        "оно применяется к подтверждённому элементу автоматически.",
+        "Язык полей meaning, concept и comment — СТРОГО русский (для пар); немецкие "
+        "термины допустимы только в кавычках при ссылке на оригинал. Если уточняешь "
+        "meaning/concept пары — пиши их на русском, не переписывай на немецкий.",
         "Верни ТОЛЬКО JSON-объект без пояснений:",
-        '{"items": [{"id": int, "verified": bool, "confidence": float, "comment": str}]}',
+        '{"items": [{"id": int, "verified": bool, "confidence": float, '
+        '"relation_type": str | null, "meaning": str | null, "concept": str | null, '
+        '"comment": str}]}',
         "items: " + json.dumps(batch, ensure_ascii=False),
     ]
     return "\n".join(lines)
@@ -802,11 +1579,17 @@ def verify_grounded_items(
     grounded: dict,
     llm_call=None,
     batch_size: int = _VERIFY_BATCH_SIZE,
+    progress=None,
+    on_retry=None,
+    is_cancelled=None,
 ) -> dict:
     """Шаг B (Verification): короткие LLM-вызовы батчами по 15-20 элементов.
 
     Подтверждает эквивалентность/регион по реальным контекстам и отсеивает
-    ложные срабатывания (verified=false или отсутствие вердикта).
+    ложные срабатывания (verified=false или отсутствие вердикта). Верификатор
+    может уточнить relation_type пары (поле вердикта) — оно применяется к
+    подтверждённому элементу, а не сносит валидную пару. Entries сортируются
+    детерминированно до нарезки на батчи; битый JSON повторяется один раз.
     """
     pairs = list((grounded or {}).get("pairs") or [])
     regionalisms = list((grounded or {}).get("regionalisms") or [])
@@ -817,9 +1600,21 @@ def verify_grounded_items(
         entries.append({"id": len(entries), "type": "regionalism", "item": item})
     if not entries:
         return {"pairs": [], "regionalisms": []}
+    entries.sort(key=lambda entry: (
+        0 if entry["type"] == "pair" else 1,
+        str(entry["item"].get("lemma_a") or "").lower(),
+        str(entry["item"].get("lemma_b") or "").lower(),
+        str(entry["item"].get("lemma") or "").lower(),
+        entry["id"],
+    ))
     batch_size = max(1, int(batch_size or _VERIFY_BATCH_SIZE))
+    total_batches = (len(entries) + batch_size - 1) // batch_size
     verdicts: dict[int, dict] = {}
-    for start in range(0, len(entries), batch_size):
+    for batch_index, start in enumerate(
+        range(0, len(entries), batch_size), start=1,
+    ):
+        _check_cancelled(is_cancelled)
+        _notify(progress, "verification", batch_index - 1, total_batches)
         chunk = entries[start:start + batch_size]
         batch = []
         for entry in chunk:
@@ -837,24 +1632,43 @@ def verify_grounded_items(
                 "context_b": item.get("context_b") or "",
                 "context": item.get("context") or "",
             })
-        raw = _call_llm(llm_call, _verification_prompt(batch))
-        parsed = _parse_json_response(raw)
+        parsed = _call_llm_json(
+            llm_call, _verification_prompt(batch), on_retry=on_retry,
+            context=f"verification {batch_index}/{total_batches}",
+        )
         items = parsed.get("items") if isinstance(parsed, dict) else None
-        if not isinstance(items, list):
-            continue
-        for verdict in items:
-            if not isinstance(verdict, dict):
-                continue
-            try:
-                vid = int(verdict.get("id"))
-            except (TypeError, ValueError):
-                continue
-            verdicts[vid] = verdict
+        if isinstance(items, list):
+            for verdict in items:
+                if not isinstance(verdict, dict):
+                    continue
+                try:
+                    vid = int(verdict.get("id"))
+                except (TypeError, ValueError):
+                    continue
+                verdicts[vid] = verdict
+        _notify(progress, "verification", batch_index, total_batches)
     verified_pairs: list[dict] = []
     verified_regional: list[dict] = []
+    rejected: list[dict] = []
     for entry in entries:
         verdict = verdicts.get(entry["id"])
         if not verdict or not bool(verdict.get("verified")):
+            item = entry["item"]
+            reason = ""
+            if isinstance(verdict, dict):
+                reason = str(verdict.get("comment") or "").strip()
+            if not reason:
+                reason = "нет вердикта" if not verdict else "verified=false"
+            rejected.append({
+                "type": entry["type"],
+                "lemma_a": item.get("lemma_a") or "",
+                "lemma_b": item.get("lemma_b") or "",
+                "lemma": item.get("lemma") or "",
+                "relation_type": item.get("relation_type") or "",
+                "country": item.get("country") or "",
+                "meaning": (item.get("meaning") or "").strip(),
+                "comment": reason,
+            })
             continue
         item = dict(entry["item"])
         if verdict.get("confidence") is not None:
@@ -862,6 +1676,16 @@ def verify_grounded_items(
                 item["confidence"] = float(verdict.get("confidence"))
             except (TypeError, ValueError):
                 pass
+        if entry["type"] == "pair":
+            # Верификатор уточняет тип связи — применяем, не снося пару.
+            if verdict.get("relation_type"):
+                item["relation_type"] = _norm_relation_type(verdict.get("relation_type"))
+            # meaning/concept пары верификатор может уточнить (строго по-русски);
+            # для regionalisms meaning = немецкий эквивалент, его НЕ трогаем.
+            if verdict.get("meaning"):
+                item["meaning"] = str(verdict.get("meaning")).strip()
+            if verdict.get("concept"):
+                item["concept"] = str(verdict.get("concept")).strip()
         if verdict.get("comment"):
             item["comment"] = str(verdict.get("comment")).strip()
         item["verified"] = True
@@ -869,7 +1693,7 @@ def verify_grounded_items(
             verified_pairs.append(item)
         else:
             verified_regional.append(item)
-    return {"pairs": verified_pairs, "regionalisms": verified_regional}
+    return {"pairs": verified_pairs, "regionalisms": verified_regional, "rejected": rejected}
 
 
 def _dedupe_regionalisms_against_pairs(
@@ -914,16 +1738,31 @@ def run_llm_compare(
     llm_call=None,
     batch_size: int = _VERIFY_BATCH_SIZE,
     max_terms_per_side: int | None = None,
+    progress=None,
+    on_retry=None,
+    is_cancelled=None,
 ) -> dict:
     """Полный двухшаговый контур: Discovery -> Grounding -> Verification.
 
     Не зависит от bge-m3/эмбеддера. Словарные находки БД (unique_*_regional)
     остаются отдельным опциональным слоем и не блокируют LLM-поиск.
+
+    progress(stage, done, total) — этапы discovery/grounding/verification;
+    on_retry прокидывается в complete_once; is_cancelled() проверяется перед
+    каждым LLM-батчем и этапом (отмена -> CompareCancelled).
     """
     from src.db.crud import get_document_index_from_db
 
+    _check_cancelled(is_cancelled)
     payload = build_discovery_payload(res, max_terms_per_side=max_terms_per_side)
-    discovered = discover_compare_candidates(payload, llm_call=llm_call)
+    surface_a = payload.get("surface_to_lemma_a")
+    surface_b = payload.get("surface_to_lemma_b")
+    discovered = discover_compare_candidates(
+        payload, llm_call=llm_call, progress=progress,
+        on_retry=on_retry, is_cancelled=is_cancelled,
+    )
+    _check_cancelled(is_cancelled)
+    _notify(progress, "grounding", 0, 1)
     doc_a = res.get("doc_a") or {}
     doc_b = res.get("doc_b") or {}
     doc_a_id = doc_a.get("id")
@@ -939,20 +1778,35 @@ def run_llm_compare(
     if db is not None and doc_a_id and doc_b_id:
         grounded = ground_discovered_items_from_db(
             db, discovered, index_a, index_b, doc_a_id, doc_b_id,
+            surface_to_lemma_a=surface_a,
+            surface_to_lemma_b=surface_b,
         )
     else:
-        grounded = ground_discovered_items(discovered, index_a, index_b)
+        grounded = ground_discovered_items(
+            discovered, index_a, index_b,
+            surface_to_lemma_a=surface_a,
+            surface_to_lemma_b=surface_b,
+        )
+    _notify(progress, "grounding", 1, 1)
+    # Детерминированный отсев очевидного шума (домены/URL, гео-пары) ДО
+    # Verification: экономит LLM-вызовы и не даёт парам вида Deutschland <->
+    # Österreich дойти до верификатора. Организации здесь НЕ трогаем.
+    grounded, filter_rejects = _apply_deterministic_filters(grounded)
+    _check_cancelled(is_cancelled)
     verified = verify_grounded_items(
         grounded, llm_call=llm_call, batch_size=batch_size,
+        progress=progress, on_retry=on_retry, is_cancelled=is_cancelled,
     )
     # Дедупликация: лемма, уже вошедшая в подтверждённую пару, не дублируется
     # в regionalisms (case-insensitive по соответствующей стороне A/B).
     regionalisms = _dedupe_regionalisms_against_pairs(
         verified["pairs"], verified["regionalisms"],
     )
+    rejected = list(filter_rejects) + list(verified.get("rejected") or [])
     return {
         "pairs": verified["pairs"],
         "regionalisms": regionalisms,
+        "rejected": rejected,
         "grounded": grounded,
         "discovery": discovered,
         "payload": payload,

@@ -22,7 +22,7 @@ from src.db.models import Document, LexicalIndex, LexicalPair, Sentence
 from src.query.compare import (
     _ASYMMETRY_MIN_FREQ,
     _ASYMMETRY_RATIO,
-    _DISTINCTIVE_LIMIT_PER_SIDE,
+    _DISTINCTIVE_LIMIT_CEILING,
     _EXACT_MATCH_LIMIT,
     _FUNCTION_WORD_LIMIT,
     _is_noise_lemma,
@@ -245,7 +245,7 @@ def compare_documents_triple(
     thresholds = {
         "asymmetry_ratio": _ASYMMETRY_RATIO,
         "asymmetry_min_freq": _ASYMMETRY_MIN_FREQ,
-        "distinctive_limit_per_side": _DISTINCTIVE_LIMIT_PER_SIDE,
+        "distinctive_limit_per_side": _DISTINCTIVE_LIMIT_CEILING,
         "exact_match_limit": _EXACT_MATCH_LIMIT,
         "function_word_limit": _FUNCTION_WORD_LIMIT,
     }

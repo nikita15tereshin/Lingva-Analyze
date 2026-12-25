@@ -31,13 +31,19 @@ _DICT_MEANING_SPLIT_RE = re.compile(r"[,;/]")
 _DICT_MEANING_EDGE_RE = re.compile(r"^[^0-9A-Za-zÄÖÜäöüß-]+|[^0-9A-Za-zÄÖÜäöüß-]+$")
 _ZWSP = "\u200b"
 
-# Мягкий потолок кандидатов на сторону (по убыванию частоты/асимметрии).
-_MAX_UNIQUE_PER_SIDE = 400
 # Обрезка контекста промпта (символов): длинные контексты замедляют обработку,
 # а на ранжирование почти не влияют.
 _CONTEXT_MAX_CHARS = 250
-# Дистинктивные термины для LLM-контура (топ-N на сторону, 260-300).
-_DISTINCTIVE_LIMIT_PER_SIDE = 280
+# Адаптивный бюджет дистинктивных терминов на сторону (limit=0/None = авто).
+# Растёт с объёмом корпуса, но зажат между полом и потолком, чтобы на больших
+# документах не раздувать окно LLM по стоимости/шуму. Калибровка: ~270-300 на
+# 4-5k уникальных лемм (80 стр., IMK<->1116) и ~320-400 на 180-страничниках.
+_DISTINCTIVE_LIMIT_FLOOR = 120
+_DISTINCTIVE_LIMIT_TARGET = 290
+_DISTINCTIVE_LIMIT_CEILING = 600
+# Ориентир корпуса (уникальных лемм на сторону) и показатель степени формулы.
+_DISTINCTIVE_SCALE_LEMMAS = 5000
+_DISTINCTIVE_SCALE_EXP = 0.3
 # Кандидаты сверх окна (overflow): редкие уникальные термины не теряются,
 # а попадают в отдельную выдачу (см. distinctive_overflow_a/b).
 _DISTINCTIVE_OVERFLOW_LIMIT = 5000
@@ -45,6 +51,22 @@ _DISTINCTIVE_OVERFLOW_LIMIT = 5000
 # другом, при абсолютной частоте >= 2 (плюс строго уникальные freq_other == 0).
 _ASYMMETRY_RATIO = 5.0
 _ASYMMETRY_MIN_FREQ = 2
+# Минимальная абсолютная частота для слоя «частотное расхождение» (перекос
+# общих слов между документами): отсекает единичный шум.
+_DIVERGENCE_MIN_FREQ = 5
+
+
+def adaptive_distinctive_cap(unique_a: int, unique_b: int) -> int:
+    """Адаптивный потолок дистинктивных терминов на сторону от объёма корпуса.
+
+    limit=0/None в API означает «авто»: потолок растёт с числом уникальных
+    лемм (квадратично-мягко) и зажат между _DISTINCTIVE_LIMIT_FLOOR и
+    _DISTINCTIVE_LIMIT_CEILING. Явный limit>0 остаётся ручным override.
+    """
+    n = max(int(unique_a or 0), int(unique_b or 0))
+    scale = max(1, _DISTINCTIVE_SCALE_LEMMAS)
+    cap = int(round(_DISTINCTIVE_LIMIT_TARGET * (n / scale) ** _DISTINCTIVE_SCALE_EXP))
+    return max(_DISTINCTIVE_LIMIT_FLOOR, min(_DISTINCTIVE_LIMIT_CEILING, cap))
 
 ProgressCallback = Callable[[str, int, int], None]
 
@@ -262,7 +284,7 @@ def select_distinctive_lemmas(
     index_target: dict,
     index_other: dict,
     pos_by_lemma: dict[str, list[str]] | None = None,
-    limit: int = _DISTINCTIVE_LIMIT_PER_SIDE,
+    limit: int = 0,
     ratio: float = _ASYMMETRY_RATIO,
     min_freq: int = _ASYMMETRY_MIN_FREQ,
 ) -> list[dict]:
@@ -307,6 +329,62 @@ def select_distinctive_lemmas(
     if limit and limit > 0:
         return rows[:limit]
     return rows
+
+
+
+def _collect_frequency_divergence(
+    index_a: dict,
+    index_b: dict,
+    pos_map_a: dict[str, list[str]],
+    pos_map_b: dict[str, list[str]],
+    ratio: float = _ASYMMETRY_RATIO,
+    min_freq: int = _DIVERGENCE_MIN_FREQ,
+) -> dict:
+    """Односторонние «перепредставленные» общие слова (частотное расхождение).
+
+    Слово есть в ОБОИХ документах, но на одной стороне доминирует по частоте
+    (относительная частота >= ratio раз выше при абсолютной >= min_freq). Это НЕ
+    пара A<->B: возвращаются односторонние кандидаты, которые раньше уходили в
+    EXACT_MATCH и терялись (Anzeige 233/4). Только NOUN/VERB, чтобы прилагательные
+    и табличные легенды (klein/groß/gleich) не попадали в слой.
+    """
+    total_a = max(1, sum(len(v or []) for v in (index_a or {}).values()))
+    total_b = max(1, sum(len(v or []) for v in (index_b or {}).values()))
+    shared = set(index_a or {}) & set(index_b or {})
+    divergence_a: list[dict] = []
+    divergence_b: list[dict] = []
+
+    for lemma in shared:
+        if not lemma or _is_noise_lemma(lemma):
+            continue
+        freq_a = len((index_a or {}).get(lemma) or [])
+        freq_b = len((index_b or {}).get(lemma) or [])
+        rel_a = freq_a / total_a
+        rel_b = freq_b / total_b
+        if rel_a >= ratio * rel_b and freq_a >= min_freq and rel_a > rel_b:
+            pos = _pick_semantic_pos(pos_map_a.get(lemma) or [], lemma)
+            if pos in ("NOUN", "VERB"):
+                divergence_a.append({
+                    "lemma": lemma,
+                    "pos": pos,
+                    "freq_own": freq_a,
+                    "freq_other": freq_b,
+                    "ratio": round(rel_a / max(rel_b, 1e-9), 1),
+                })
+        elif rel_b >= ratio * rel_a and freq_b >= min_freq and rel_b > rel_a:
+            pos = _pick_semantic_pos(pos_map_b.get(lemma) or [], lemma)
+            if pos in ("NOUN", "VERB"):
+                divergence_b.append({
+                    "lemma": lemma,
+                    "pos": pos,
+                    "freq_own": freq_b,
+                    "freq_other": freq_a,
+                    "ratio": round(rel_b / max(rel_a, 1e-9), 1),
+                })
+
+    divergence_a.sort(key=lambda r: (-r["freq_own"], r["lemma"].lower()))
+    divergence_b.sort(key=lambda r: (-r["freq_own"], r["lemma"].lower()))
+    return {"a": divergence_a, "b": divergence_b}
 
 
 def _build_distinctive_records(
@@ -541,7 +619,7 @@ def _build_semantic_candidates(
     diff: dict,
     dict_lookup: dict[str, dict] | None = None,
     progress: ProgressCallback | None = None,
-    max_unique_per_side: int = _DISTINCTIVE_LIMIT_PER_SIDE,
+    max_unique_per_side: int | None = None,
     context_max_chars: int | None = _CONTEXT_MAX_CHARS,
     include_orthographic: bool = True,
 ) -> dict:
@@ -581,12 +659,13 @@ def _build_semantic_candidates(
     all_b = select_distinctive_lemmas(
         index_b, index_a, pos_by_lemma=pos_map_b, limit=0,
     )
-    if max_unique_per_side and max_unique_per_side > 0:
-        selected_a = all_a[:max_unique_per_side]
-        selected_b = all_b[:max_unique_per_side]
-    else:
-        selected_a = all_a
-        selected_b = all_b
+    cap = (
+        int(max_unique_per_side)
+        if max_unique_per_side and int(max_unique_per_side) > 0
+        else adaptive_distinctive_cap(len(index_a), len(index_b))
+    )
+    selected_a = all_a[:cap]
+    selected_b = all_b[:cap]
     # Орфографические пары исключаем из очереди LLM.
     selected_a = [
         row for row in selected_a if row["lemma"].lower() not in ortho_lemmas_a
@@ -634,6 +713,9 @@ def _build_semantic_candidates(
     deterministic = _deterministic_dictionary_pairs(
         diff["unique_A"], diff["unique_B"], lookup, records_a, records_b,
     )
+    frequency_divergence = _collect_frequency_divergence(
+        index_a, index_b, pos_map_a, pos_map_b,
+    )
     return {
         "total_unique": len(diff["unique_A"]) + len(diff["unique_B"]),
         "llm_budget": 0,
@@ -641,12 +723,13 @@ def _build_semantic_candidates(
         "llm_pool": deterministic,
         "deferred_pool": [],
         "embedder_available": False,
+        "frequency_divergence": frequency_divergence,
         "distinctive_a": distinctive_a,
         "distinctive_b": distinctive_b,
         "distinctive_overflow_a": overflow_a,
         "distinctive_overflow_b": overflow_b,
         "distinctive_overflow_total": len(overflow_a) + len(overflow_b),
-        "candidate_cap_per_side": max_unique_per_side,
+        "candidate_cap_per_side": cap,
         "candidates_unique": len(distinctive_a) + len(distinctive_b),
         "total_unique_raw": len(diff["unique_A"]) + len(diff["unique_B"]),
     }
@@ -662,12 +745,24 @@ def _enrich_unique_lemmas(
     doc_id: int,
     unique_lemmas: list[str],
     dict_lookup: dict[str, dict],
+    country: str | None = None,
     max_contexts: int = 5,
 ) -> list[dict]:
-    matched = [
-        lemma for lemma in unique_lemmas
-        if not _is_noise_lemma(lemma) and dict_lookup.get(lemma.lower())
-    ]
+    country_code = (country or "").strip().upper() or None
+    matched = []
+    for lemma in unique_lemmas:
+        if _is_noise_lemma(lemma):
+            continue
+        info = dict_lookup.get(lemma.lower())
+        if not info:
+            continue
+        # Гейт страны: словарный регионализм показываем только если его
+        # регион совпадает со страной документа, иначе чужая запись
+        # (tatverdächtige/Verstöße с меткой AT на DE-стороне) утекает в
+        # чистый лист «Регионализмы».
+        if country_code and info["region"] != country_code:
+            continue
+        matched.append(lemma)
     contexts_map = _batch_contexts_for_lemmas(
         db, doc_id, matched, max_contexts=max_contexts,
     )
@@ -794,6 +889,7 @@ def _collect_exact_matches(
     index_b: dict,
     limit: int = _EXACT_MATCH_LIMIT,
     max_contexts: int = 2,
+    exclude_lemmas: set[str] | None = None,
 ) -> list[dict]:
     """Одинаковые леммы (пересечение индексов) как EXACT_MATCH-соответствия.
 
@@ -804,10 +900,12 @@ def _collect_exact_matches(
     контекстами (до max_contexts). Ранжирование — по сумме частот
     (freq_a + freq_b), затем по алфавиту; лимит limit.
     """
+    exclude = exclude_lemmas or set()
     shared_lemmas = sorted(
         (
             lemma for lemma in (set(index_a) & set(index_b))
             if lemma and not _is_noise_lemma(lemma)
+            and lemma.lower() not in exclude
         ),
         key=lambda lem: (
             -(len(index_a.get(lem) or []) + len(index_b.get(lem) or [])),
@@ -948,18 +1046,19 @@ def compare_documents(
     shared_vocabulary = _collect_shared_vocabulary(
         db, doc_a_id, doc_b_id, index_a, index_b,
     )
-    exact_matches = _collect_exact_matches(
-        db, doc_a_id, doc_b_id, index_a, index_b,
-    )
     function_words = _collect_function_words(
         db, doc_a_id, doc_b_id, index_a, index_b,
     )
     _notify(progress, "shared_vocabulary", 1, 1)
 
     _notify(progress, "regional", 0, 2)
-    unique_a_regional = _enrich_unique_lemmas(db, doc_a_id, diff["unique_A"], dict_lookup)
+    unique_a_regional = _enrich_unique_lemmas(
+        db, doc_a_id, diff["unique_A"], dict_lookup, country=doc_a.country,
+    )
     _notify(progress, "regional", 1, 2)
-    unique_b_regional = _enrich_unique_lemmas(db, doc_b_id, diff["unique_B"], dict_lookup)
+    unique_b_regional = _enrich_unique_lemmas(
+        db, doc_b_id, diff["unique_B"], dict_lookup, country=doc_b.country,
+    )
     _notify(progress, "regional", 2, 2)
 
     _notify(progress, "semantic", 0, 1)
@@ -976,6 +1075,18 @@ def compare_documents(
         progress=progress, include_orthographic=include_orthographic,
     )
     _notify(progress, "semantic", 1, 1)
+
+    # EXACT_MATCH после semantic_candidates: сильно перекошенные общие слова
+    # (Anzeige 233/4) исключаются из «совпадений» и уходят в слой расхождения.
+    freq_div = semantic_candidates.get("frequency_divergence") or {}
+    divergent_lemmas = {
+        r["lemma"].lower() for r in (freq_div.get("a") or []) if r.get("lemma")
+    } | {
+        r["lemma"].lower() for r in (freq_div.get("b") or []) if r.get("lemma")
+    }
+    exact_matches = _collect_exact_matches(
+        db, doc_a_id, doc_b_id, index_a, index_b, exclude_lemmas=divergent_lemmas,
+    )
 
     _notify(progress, "samples", 0, 2)
     unique_a_sample = _sample_with_ctx(db, diff["unique_A"], doc_a_id, index_a)
@@ -1006,6 +1117,8 @@ def compare_documents(
         "shared_vocabulary": shared_vocabulary,
         "exact_matches": exact_matches,
         "function_words": function_words,
+        "frequency_divergence_a": freq_div.get("a") or [],
+        "frequency_divergence_b": freq_div.get("b") or [],
         "unique_a_regional": unique_a_regional,
         "unique_b_regional": unique_b_regional,
         "semantic_candidates": semantic_candidates,

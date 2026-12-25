@@ -140,6 +140,52 @@ export interface CompareResponse {
   llm_items: LlmCompareItem[] | null
 }
 
+// --- Асинхронные задачи сравнения (POST /compare/jobs + polling) ---
+
+export interface CompareJobStartResponse {
+  job_id: string
+  status: string
+  timeout_sec: number
+}
+
+export type CompareJobStatusValue =
+  | 'queued'
+  | 'running'
+  | 'done'
+  | 'error'
+  | 'cancelled'
+
+export type CompareJobStage =
+  | 'init'
+  | 'compare'
+  | 'discovery'
+  | 'grounding'
+  | 'verification'
+  | 'done'
+  | 'error'
+  | 'cancelled'
+
+export interface CompareJobStatus {
+  job_id: string
+  status: CompareJobStatusValue
+  stage: CompareJobStage
+  stage_label: string
+  done: number
+  total: number
+  percent: number
+  retry_attempt: number
+  retry_max: number
+  retry_wait_sec: number
+  retry_reason: string
+  started_at: number
+  updated_at: number
+  elapsed_sec: number
+  timeout_sec: number
+  cancel_requested: boolean
+  error: string | null
+  result: CompareResponse | null
+}
+
 export interface SaveComparePayload {
   run_id: string
   items?: LlmCompareItem[] | null

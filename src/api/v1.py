@@ -6,6 +6,9 @@ src/api/main.py (корневые /upload, /status, /export, ...). Legacy-кон
 """
 
 import json
+import os
+import threading
+import time
 import uuid
 
 from fastapi import (
@@ -211,6 +214,7 @@ async def compare_v1(payload: ComparePayloadV1):
                     llm_items = list(outcome.get("pairs") or []) + list(
                         outcome.get("regionalisms") or []
                     )
+                    res["verification_rejected"] = list(outcome.get("rejected") or [])
                 else:
                     llm_items = []
             except RuntimeError as exc:
@@ -229,6 +233,308 @@ async def compare_v1(payload: ComparePayloadV1):
         "compare": res,
         "llm_items": llm_items,
     }
+
+
+# --- Асинхронные задачи сравнения (polling, отмена, ретраи) -----------------
+#
+# Синхронный POST /compare остаётся для обратной совместимости; длинные
+# LLM-прогоны (50-100 стр. PDF) идут через /compare/jobs: запуск возвращает
+# job_id, UI опрашивает GET /compare/jobs/{job_id} раз в ~800 мс.
+
+COMPARE_JOB_TIMEOUT_ENV = "COMPARE_JOB_TIMEOUT"
+_LLM_JOB_TIMEOUT_DEFAULT = 900.0
+_PLAIN_JOB_TIMEOUT_DEFAULT = 300.0
+
+# Подэтапы compare_documents в порядке выполнения (для процентов 0->35/100%).
+_COMPARE_SUBSTAGES = (
+    "index", "dictionary", "shared_vocabulary", "regional", "semantic", "samples",
+)
+
+_STAGE_LABELS = {
+    "init": "В очереди",
+    "compare": "Детерминированное сравнение",
+    "discovery": "Discovery: поиск соответствий",
+    "grounding": "Grounding: привязка к тексту",
+    "verification": "Верификация кандидатов",
+    "done": "Готово",
+    "error": "Ошибка",
+    "cancelled": "Отменено",
+}
+
+
+def _compare_job_timeout_sec(use_llm: bool) -> float:
+    """Таймаут фоновой задачи: env COMPARE_JOB_TIMEOUT либо 900с (LLM) / 300с."""
+    raw = (os.getenv(COMPARE_JOB_TIMEOUT_ENV) or "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    return _LLM_JOB_TIMEOUT_DEFAULT if use_llm else _PLAIN_JOB_TIMEOUT_DEFAULT
+
+
+def _stage_percent_bounds(use_llm: bool) -> dict[str, tuple[int, int]]:
+    """Диапазоны процентов по стадиям: LLM 0-35-60-65-98-100, без LLM 0-100."""
+    if not use_llm:
+        return {"compare": (0, 100)}
+    return {
+        "compare": (0, 35),
+        "discovery": (35, 60),
+        "grounding": (60, 65),
+        "verification": (65, 98),
+    }
+
+
+def _compare_stage_percent(use_llm: bool, sub_stage: str, done: int, total: int) -> int:
+    """Процент внутри стадии compare (по подэтапам compare_documents)."""
+    lo, hi = _stage_percent_bounds(use_llm)["compare"]
+    if sub_stage in _COMPARE_SUBSTAGES:
+        idx = _COMPARE_SUBSTAGES.index(sub_stage)
+        fraction = (idx + (min(done, total) / total if total else 0.0)) / len(
+            _COMPARE_SUBSTAGES
+        )
+    else:
+        fraction = (min(done, total) / total) if total else 0.0
+    fraction = max(0.0, min(1.0, fraction))
+    return int(round(lo + (hi - lo) * fraction))
+
+
+def _llm_stage_percent(stage: str, done: int, total: int) -> int:
+    lo, hi = _stage_percent_bounds(True).get(stage, (0, 100))
+    fraction = (min(done, total) / total) if total else 0.0
+    fraction = max(0.0, min(1.0, fraction))
+    return int(round(lo + (hi - lo) * fraction))
+
+
+def _run_compare_job(
+    job_id: str,
+    doc_a_id: int,
+    doc_b_id: int,
+    use_llm: bool,
+    limit: int,
+) -> None:
+    """Выполнить сравнение в фоне, обновляя CompareJob (этапы/проценты/ретраи)."""
+    from src.analysis.compare_llm import (
+        CompareCancelled,
+        build_discovery_payload,
+        run_llm_compare,
+    )
+    from src.query.compare import compare_documents
+
+    job = comparison_cache.get_compare_job(job_id)
+    if job is None:
+        return
+
+    def _cancelled() -> bool:
+        return comparison_cache.is_compare_job_cancelled(job_id)
+
+    def _check_cancel() -> None:
+        if _cancelled():
+            raise CompareCancelled("Сравнение отменено пользователем")
+
+    def _check_timeout() -> None:
+        timeout = float(job.timeout_sec or 0.0)
+        if timeout > 0 and (time.time() - job.started_at) > timeout:
+            raise TimeoutError(f"превышен лимит времени задачи ({timeout:.0f} с)")
+
+    def _set_percent(percent: int) -> None:
+        current = int(job.percent or 0)
+        comparison_cache.update_compare_job(
+            job_id, percent=max(current, min(100, int(percent))),
+        )
+
+    def _compare_progress(sub_stage: str, done: int, total: int) -> None:
+        _check_cancel()
+        _check_timeout()
+        _set_percent(_compare_stage_percent(use_llm, sub_stage, done, total))
+
+    def _llm_progress(stage_name: str, done: int, total: int) -> None:
+        comparison_cache.update_compare_job(
+            job_id,
+            stage=stage_name,
+            stage_label=_STAGE_LABELS.get(stage_name, stage_name),
+            done=int(done),
+            total=int(total),
+        )
+        _set_percent(_llm_stage_percent(stage_name, done, total))
+
+    def _on_retry(
+        attempt: int, max_attempts: int, wait_sec: float, reason: str,
+    ) -> None:
+        comparison_cache.update_compare_job(
+            job_id,
+            retry_attempt=int(attempt),
+            retry_max=int(max_attempts),
+            retry_wait_sec=float(wait_sec),
+            retry_reason=str(reason or ""),
+        )
+
+    db = SessionLocal()
+    try:
+        comparison_cache.update_compare_job(
+            job_id,
+            status="running",
+            stage="compare",
+            stage_label=_STAGE_LABELS["compare"],
+            percent=0,
+            retry_attempt=0,
+            retry_max=0,
+            retry_wait_sec=0.0,
+            retry_reason="",
+        )
+        _check_cancel()
+        _check_timeout()
+        res = compare_documents(db, doc_a_id, doc_b_id, progress=_compare_progress)
+        _check_cancel()
+        _check_timeout()
+
+        llm_items = None
+        if use_llm:
+            limit_val = int(limit or 0) or None
+            discovery = build_discovery_payload(res, max_terms_per_side=limit_val)
+            if discovery["terms_a"] or discovery["terms_b"]:
+                outcome = run_llm_compare(
+                    res, db=db, max_terms_per_side=limit_val,
+                    progress=_llm_progress, on_retry=_on_retry,
+                    is_cancelled=_cancelled,
+                )
+                llm_items = list(outcome.get("pairs") or []) + list(
+                    outcome.get("regionalisms") or []
+                )
+                res["verification_rejected"] = list(outcome.get("rejected") or [])
+            else:
+                llm_items = []
+        _check_cancel()
+        _check_timeout()
+
+        p_hash = comparison_cache.compute_params_hash(
+            doc_a_id, doc_b_id, bool(use_llm), int(limit or 0),
+        )
+        run_id = uuid.uuid4().hex
+        comparison_cache.put_comparison(run_id, res, llm_items, p_hash)
+        comparison_cache.update_compare_job(
+            job_id,
+            status="done",
+            stage="done",
+            stage_label=_STAGE_LABELS["done"],
+            percent=100,
+            error=None,
+            result={
+                "run_id": run_id,
+                "params_hash": p_hash,
+                "compare": res,
+                "llm_items": llm_items,
+            },
+        )
+    except CompareCancelled:
+        comparison_cache.update_compare_job(
+            job_id,
+            status="cancelled",
+            stage="cancelled",
+            stage_label=_STAGE_LABELS["cancelled"],
+            error=None,
+        )
+    except TimeoutError as exc:
+        label = _STAGE_LABELS.get(job.stage, job.stage)
+        comparison_cache.update_compare_job(
+            job_id,
+            status="error",
+            stage="error",
+            stage_label=f"Ошибка на этапе «{label}»",
+            error=f"Таймаут: {exc}",
+        )
+    except Exception as exc:  # noqa: BLE001 — статус задачи не должен терять ошибку
+        label = _STAGE_LABELS.get(job.stage, job.stage)
+        comparison_cache.update_compare_job(
+            job_id,
+            status="error",
+            stage="error",
+            stage_label=f"Ошибка на этапе «{label}»",
+            error=str(exc),
+        )
+    finally:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        db.close()
+
+
+def _launch_compare_job(
+    job_id: str, doc_a_id: int, doc_b_id: int, use_llm: bool, limit: int,
+) -> None:
+    """Запустить прогон в отдельном daemon-потоке (не блокирует event loop).
+
+    Вызывается как синхронная BackgroundTask: сам ответ /compare/jobs уходит
+    сразу, а UI опрашивает статус задачи раз в ~800 мс.
+    """
+    thread = threading.Thread(
+        target=_run_compare_job,
+        args=(job_id, doc_a_id, doc_b_id, use_llm, limit),
+        name=f"compare-job-{job_id[:8]}",
+        daemon=True,
+    )
+    thread.start()
+
+
+@router.post("/compare/jobs")
+def start_compare_job_v1(payload: ComparePayloadV1, background_tasks: BackgroundTasks):
+    """Асинхронный запуск сравнения: сразу {job_id, status, timeout_sec}.
+
+    Результат (CompareResponse) кладётся в тот же кэш comparison_cache, что и
+    у синхронного POST /compare, поэтому export.xlsx и /compare/save работают
+    без изменений.
+    """
+    db = SessionLocal()
+    try:
+        if db.get(Document, payload.doc_a_id) is None:
+            raise HTTPException(404, f"Документ A (id={payload.doc_a_id}) не найден")
+        if db.get(Document, payload.doc_b_id) is None:
+            raise HTTPException(404, f"Документ B (id={payload.doc_b_id}) не найден")
+    finally:
+        db.close()
+    if payload.use_llm:
+        from src.analysis.llm import _not_configured_message
+        from src.analysis.settings import load_raw
+
+        if not load_raw().get("api_key"):
+            raise HTTPException(400, _not_configured_message())
+    job = comparison_cache.create_compare_job(
+        timeout_sec=_compare_job_timeout_sec(payload.use_llm),
+    )
+    background_tasks.add_task(
+        _launch_compare_job,
+        job.job_id,
+        payload.doc_a_id,
+        payload.doc_b_id,
+        bool(payload.use_llm),
+        int(payload.limit or 0),
+    )
+    return {
+        "job_id": job.job_id,
+        "status": "queued",
+        "timeout_sec": job.timeout_sec,
+    }
+
+
+@router.get("/compare/jobs/{job_id}")
+def get_compare_job_v1(job_id: str):
+    """Статус фоновой задачи сравнения + вычисляемый elapsed_sec."""
+    job = comparison_cache.get_compare_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Задача сравнения не найдена или истекла (кэш)")
+    return comparison_cache.serialize_compare_job(job)
+
+
+@router.post("/compare/jobs/{job_id}/cancel")
+def cancel_compare_job_v1(job_id: str):
+    """Запросить отмену задачи: раннер остановится перед следующим батчем."""
+    job = comparison_cache.request_cancel_compare_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Задача сравнения не найдена или истекла (кэш)")
+    return {"job_id": job.job_id, "status": job.status}
 
 
 @router.get("/compare/{run_id}/export.xlsx")

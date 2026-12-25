@@ -2,7 +2,24 @@ import io
 import fitz
 import pytest
 
-from src.parser.reader import extract_and_normalize, normalize_text, read_pdf
+from src.parser.reader import (
+    _compose_page_text,
+    _is_toc_leader_line,
+    extract_and_normalize,
+    normalize_text,
+    read_pdf,
+)
+
+
+def _pdf_with_lines(lines: list[str], width: int = 595, height: int = 842) -> bytes:
+    """Тестовый PDF: строки текста на одной странице (каждая на своей строке)."""
+    doc = fitz.open()
+    page = doc.new_page(width=width, height=height)
+    for i, line in enumerate(lines):
+        page.insert_text((50, 100 + i * 22), line)
+    pdf_bytes = doc.write()
+    doc.close()
+    return pdf_bytes
 
 
 def test_extract_txt_from_path(tmp_path):
@@ -118,5 +135,92 @@ def test_extract_pages_and_normalize_splits_pdf_pages():
     assert [p for p, _ in pages] == [1, 2]
     assert "Seiteninhalt Nummer 1." in pages[0][1]
     assert "Seiteninhalt Nummer 2." in pages[1][1]
+
+
+def test_normalize_text_joins_soft_hyphen_at_linebreak():
+    assert normalize_text("Bundes\u00ad\namt") == "Bundesamt"
+    assert normalize_text("Be\u00ad\ndienstete") == "Bedienstete"
+
+
+def test_read_pdf_dehyphenates_german_linebreaks():
+    """Немецкие переносы склеиваются до normalize_text; висячий дефис не ломается."""
+    pdf_bytes = _pdf_with_lines([
+        "Die aus-",
+        "länderrechtliche Regelung gilt.",
+        "IT-",
+        "Abteilung",
+        "Cyber-",
+        "Wirtschaftskriminalität",
+        "Tat-",
+        "verdächtige",
+        "Ein-",
+        "und Ausreise",
+        "Schneid-",
+        "oder Stichwaffe",
+    ])
+
+    text = extract_and_normalize(io.BytesIO(pdf_bytes), "doc.pdf")
+    assert "ausländerrechtliche" in text
+    assert "Tatverdächtige" in text
+    assert "IT-Abteilung" in text
+    assert "Cyber-Wirtschaftskriminalität" in text
+    assert "Ein- und Ausreise" in text
+    assert "Schneid- oder Stichwaffe" in text
+    assert "Einund" not in text
+
+
+def test_is_toc_leader_line():
+    assert _is_toc_leader_line("Kapitel 1 Einleitung .......... 3")
+    assert _is_toc_leader_line("Kapitel 2 Ergebnisse ……… 7")
+    assert _is_toc_leader_line("Anhang …… 12")
+    assert not _is_toc_leader_line("Inhaltsverzeichnis")
+    assert not _is_toc_leader_line("Der Wert liegt bei 12.")
+    assert not _is_toc_leader_line("Ein Satz mit … Pause ohne Nummer.")
+
+
+def test_read_pdf_drops_toc_dot_leader_lines():
+    """Строки оглавления с отточиями и номером страницы в индекс NLP не идут."""
+    pdf_bytes = _pdf_with_lines([
+        "Inhaltsverzeichnis",
+        "Kapitel 1 Einleitung .......... 3",
+        "Kapitel 2 Ergebnisse ......... 7",
+        "Inhaltlicher Satz bleibt erhalten.",
+    ])
+
+    text = read_pdf(io.BytesIO(pdf_bytes))
+    assert "Einleitung" not in text
+    assert "Ergebnisse" not in text
+    assert "Inhaltlicher Satz bleibt erhalten." in text
+
+
+def test_compose_page_text_dedupes_table_lines():
+    """Табличная строка, уже присутствующая в тексте страницы, не дублируется."""
+    lines = ["Einleitung", "Merkmal Laenge; Wert 12"]
+    tables = ["Merkmal Laenge; Wert 12", "Merkmal Breite; Wert 7"]
+    text = _compose_page_text(lines, tables)
+    assert text.count("Merkmal Laenge; Wert 12") == 1
+    assert text.count("Merkmal Breite; Wert 7") == 1
+
+
+def test_read_pdf_table_rows_extracted_once():
+    """Таблица из PDF добавляется построчно и не дублируется в тексте страницы."""
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    x0, y0, w, h = 50, 100, 200, 40
+    for i in range(3):
+        page.draw_line((x0, y0 + i * h), (x0 + 2 * w, y0 + i * h))
+    for j in range(3):
+        page.draw_line((x0 + j * w, y0), (x0 + j * w, y0 + 2 * h))
+    page.insert_text((x0 + 5, y0 + 25), "Merkmal")
+    page.insert_text((x0 + w + 5, y0 + 25), "Wert")
+    page.insert_text((x0 + 5, y0 + h + 25), "Laenge")
+    page.insert_text((x0 + w + 5, y0 + h + 25), "12")
+    page.insert_text((50, 400), "Fließtext unter der Tabelle.")
+    pdf_bytes = doc.write()
+    doc.close()
+
+    text = read_pdf(io.BytesIO(pdf_bytes))
+    assert text.count("Merkmal Laenge; Wert 12") == 1
+    assert "Fließtext unter der Tabelle." in text
 
 

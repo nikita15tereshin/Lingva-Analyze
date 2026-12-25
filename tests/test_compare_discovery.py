@@ -392,9 +392,28 @@ def test_orthographic_pairs_strict_sides_and_exclude_shared_doublets():
 
 # --- 9. Окно дистинктивных терминов и промпты recall/precision -------------
 
-def test_distinctive_window_is_260_300():
-    from src.query.compare import _DISTINCTIVE_LIMIT_PER_SIDE
-    assert 260 <= _DISTINCTIVE_LIMIT_PER_SIDE <= 300
+def test_adaptive_distinctive_cap_floor_ceiling_and_calibration():
+    from src.query.compare import (
+        _DISTINCTIVE_LIMIT_CEILING,
+        _DISTINCTIVE_LIMIT_FLOOR,
+        adaptive_distinctive_cap,
+    )
+    # короткие тексты -> пол
+    assert adaptive_distinctive_cap(0, 0) == _DISTINCTIVE_LIMIT_FLOOR
+    assert adaptive_distinctive_cap(200, 200) == _DISTINCTIVE_LIMIT_FLOOR
+    # IMK<->1116 (~4-5k уникальных лемм) -> 270-300
+    imk = adaptive_distinctive_cap(4500, 5000)
+    assert 270 <= imk <= 300
+    # 180-страничники -> 320-400
+    big = adaptive_distinctive_cap(11000, 12000)
+    assert 320 <= big <= 400
+    # гигантский корпус -> потолок
+    assert adaptive_distinctive_cap(10**9, 10**9) == _DISTINCTIVE_LIMIT_CEILING
+    # монотонный рост
+    assert (
+        adaptive_distinctive_cap(2000, 2000)
+        <= adaptive_distinctive_cap(20000, 20000)
+    )
 
 
 def test_discovery_prompt_recall_and_verification_precision():
@@ -728,3 +747,125 @@ def test_norm_relation_type_full_taxonomy():
     assert _norm_relation_type("недостаточно") == "insufficient_evidence"
 
 
+# --- 14. НОВЫЕ СЛОИ: детерминированный фильтр, гейт страны, частотное
+#        расхождение, авто/override адаптивного бюджета ---------------------
+
+def test_apply_deterministic_filters_drops_domain_and_geo_but_keeps_org():
+    """Фильтр режет домены/URL и гео-пары, но сохраняет ведомства/ORG."""
+    grounded = {
+        "pairs": [
+            {"lemma_a": "Deutschland", "lemma_b": "Österreich",
+             "relation_type": "lexical_equivalent"},
+            {"lemma_a": "BKA", "lemma_b": "Bundeskriminalamt.at",
+             "relation_type": "functional_equivalent"},
+            {"lemma_a": "Polizei", "lemma_b": "www.polizei.de",
+             "relation_type": "functional_equivalent"},
+            {"lemma_a": "BKA", "lemma_b": "BK",
+             "relation_type": "functional_equivalent"},
+            {"lemma_a": "BfV", "lemma_b": "DSN",
+             "relation_type": "functional_equivalent"},
+        ],
+        "regionalisms": [
+            {"side": "A", "lemma": "www.bka.de", "country": "DE"},
+            {"side": "B", "lemma": "Bayern", "country": "AT"},
+            {"side": "B", "lemma": "Marille", "country": "AT"},
+        ],
+    }
+    filtered, rejected = compare_llm._apply_deterministic_filters(grounded)
+    kept = {(p["lemma_a"], p["lemma_b"]) for p in filtered["pairs"]}
+    # домены/URL и гео-пары отсеяны
+    assert ("Deutschland", "Österreich") not in kept
+    assert ("BKA", "Bundeskriminalamt.at") not in kept
+    assert ("Polizei", "www.polizei.de") not in kept
+    # ведомства/ORG сохранены
+    assert ("BKA", "BK") in kept
+    assert ("BfV", "DSN") in kept
+    # регионализмы: домен и гео-имя отсеяны, реальный регионализм сохранён
+    reg_lemmas = {r["lemma"] for r in filtered["regionalisms"]}
+    assert reg_lemmas == {"Marille"}
+    # отклонённые возвращаются с причиной
+    assert len(rejected) == 5
+    assert all(r["comment"] for r in rejected)
+    reasons = " ".join(r["comment"] for r in rejected)
+    assert "домен" in reasons and "гео" in reasons
+
+
+def test_dictionary_country_gate_excludes_foreign_region(db):
+    """Словарная запись AT не попадает в регионализмы документа DE."""
+    from src.query.compare import _enrich_unique_lemmas
+    lookup = {"marille": {
+        "lemma": "Marille", "region": "AT",
+        "meaning": "Aprikose", "source": "regional_word",
+    }}
+    # DE-документ: AT-запись с чужой стороны отсекается гейтом страны
+    assert _enrich_unique_lemmas(db, 1, ["Marille"], lookup, country="DE") == []
+    # AT-документ: та же запись проходит
+    items = _enrich_unique_lemmas(db, 1, ["Marille"], lookup, country="AT")
+    assert [it["lemma"] for it in items] == ["Marille"]
+    assert items[0]["region"] == "AT"
+
+
+def test_collect_frequency_divergence_only_skewed_nouns_verbs():
+    """Перекошенные NOUN/VERB -> слой расхождения; ADJ/ADV отсеиваются."""
+    from src.query.compare import _collect_frequency_divergence
+    index_a = {
+        "Anzeige": [("", 0)] * 20,
+        "Fall": [("", 0)] * 10,
+        "Polizei": [("", 0)] * 10,
+        "groß": [("", 0)] * 16,   # ADJ: перекошен, но не NOUN/VERB
+    }
+    index_b = {
+        "Anzeige": [("", 0)] * 1,
+        "Fall": [("", 0)] * 10,
+        "Polizei": [("", 0)] * 10,
+        "groß": [("", 0)] * 1,
+    }
+    pos = {"Anzeige": ["NOUN"], "Fall": ["NOUN"], "Polizei": ["NOUN"],
+           "groß": ["ADJ"]}
+    div = _collect_frequency_divergence(index_a, index_b, pos, pos)
+    assert [r["lemma"] for r in div["a"]] == ["Anzeige"]
+    assert div["a"][0]["pos"] == "NOUN"
+    assert div["a"][0]["freq_own"] == 20 and div["a"][0]["freq_other"] == 1
+    assert "groß" not in [r["lemma"] for r in div["a"]]
+    assert div["b"] == []
+
+
+def test_build_semantic_candidates_limit_auto_vs_override(db):
+    """limit=0/None -> адаптивный cap; max_unique_per_side -> ручной override."""
+    from src.analysis.compare import find_unique_lemmas
+    from src.db.crud import get_document_index_from_db
+    from src.query.compare import (
+        _build_semantic_candidates,
+        adaptive_distinctive_cap,
+    )
+
+    words_a = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon",
+               "Zeta", "Eta", "Theta", "Iota", "Kappa"]
+    words_b = ["Lambda", "My", "Ny", "Xi", "Omikron",
+               "Pi", "Rho", "Sigma", "Tau", "Ypsilon"]
+
+    def _mk(country, words, name):
+        doc = create_document(db, filename=name, country=country)
+        save_nlp_data_to_db(db, doc.id, {"sentences": [
+            {"sent_id": i, "tokens": [{"word": w, "lemma": w, "pos": "NOUN"}]}
+            for i, w in enumerate(words)
+        ]})
+        return doc
+
+    a = _mk("DE", words_a, "a.pdf")
+    b = _mk("AT", words_b, "b.pdf")
+    index_a = get_document_index_from_db(db, a.id)
+    index_b = get_document_index_from_db(db, b.id)
+    diff = find_unique_lemmas(index_a, index_b)
+
+    auto = _build_semantic_candidates(db, a.id, b.id, index_a, index_b, diff)
+    assert auto["candidate_cap_per_side"] == adaptive_distinctive_cap(
+        len(index_a), len(index_b),
+    )
+    assert len(auto["distinctive_a"]) == len(words_a)
+
+    override = _build_semantic_candidates(
+        db, a.id, b.id, index_a, index_b, diff, max_unique_per_side=3,
+    )
+    assert override["candidate_cap_per_side"] == 3
+    assert len(override["distinctive_a"]) <= 3

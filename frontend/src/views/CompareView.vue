@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Pane, Splitpanes } from 'splitpanes'
 import 'splitpanes/dist/splitpanes.css'
 import { toast } from 'vue-sonner'
 import { Download, LoaderCircle, Save, Search, TriangleAlert } from 'lucide-vue-next'
 import { apiV1 } from '@/api/client'
-import type { CompareResponse, SaveCompareResponse, UniqueSampleItem } from '@/api/types'
+import type {
+  CompareJobStartResponse,
+  CompareJobStatus,
+  CompareResponse,
+  SaveCompareResponse,
+  UniqueSampleItem,
+} from '@/api/types'
 import DocumentContextPane from '@/components/DocumentContextPane.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { useDocumentsStore } from '@/stores/documents'
@@ -40,10 +46,18 @@ const docsStore = useDocumentsStore()
 const docAId = ref<number | null>(null)
 const docBId = ref<number | null>(null)
 const useLlm = ref(false)
-const limit = ref(120)
+const limit = ref(0)
 const running = ref(false)
 const error = ref('')
+const errorStage = ref('')
 const result = ref<CompareResponse | null>(null)
+const jobProgress = ref<CompareJobStatus | null>(null)
+const jobId = ref('')
+const activeUseLlm = ref(false)
+const elapsedSec = ref(0)
+const stageStartedElapsed = ref(0)
+const cancelRequested = ref(false)
+const cancelling = ref(false)
 const activeTab = ref<'pairs' | 'ortho' | 'regional'>('pairs')
 const filterQuery = ref('')
 const relationFilter = ref('')
@@ -52,9 +66,203 @@ const saving = ref(false)
 const downloading = ref(false)
 const activeFocus = ref<ActiveFocus | null>(null)
 
+// --- Асинхронная задача сравнения: polling раз в 800 мс, без WebSocket/SSE ---
+const POLL_INTERVAL_MS = 800
+const STUCK_HINT_AFTER_SEC = 30
+const LLM_STAGES = new Set(['discovery', 'grounding', 'verification'])
+
+let pollTimer: number | null = null
+let clockTimer: number | null = null
+
+function clearTimers() {
+  if (pollTimer !== null) {
+    window.clearTimeout(pollTimer)
+    pollTimer = null
+  }
+  if (clockTimer !== null) {
+    window.clearInterval(clockTimer)
+    clockTimer = null
+  }
+}
+
 onMounted(() => {
   void docsStore.ensureLoaded()
 })
+
+onBeforeUnmount(clearTimers)
+
+const jobStageLabel = computed(() => jobProgress.value?.stage_label ?? 'В очереди')
+const jobPercent = computed(() => jobProgress.value?.percent ?? 0)
+const retryAttempt = computed(() => jobProgress.value?.retry_attempt ?? 0)
+const retryMax = computed(() => jobProgress.value?.retry_max ?? 0)
+const retryWaitSec = computed(() => jobProgress.value?.retry_wait_sec ?? 0)
+const retryReason = computed(() => jobProgress.value?.retry_reason ?? '')
+
+const steps = computed(() =>
+  activeUseLlm.value
+    ? ['Леммы', 'Discovery', 'Контексты', 'Верификация']
+    : ['Сравнение'],
+)
+
+const currentStepIndex = computed(() => {
+  const status = jobProgress.value
+  if (!status) return 0
+  if (!activeUseLlm.value) return status.stage === 'done' ? 1 : 0
+  switch (status.stage) {
+    case 'discovery':
+      return 1
+    case 'grounding':
+      return 2
+    case 'verification':
+      return 3
+    case 'done':
+      return 4
+    default:
+      return 0
+  }
+})
+
+const pulseBar = computed(
+  () => LLM_STAGES.has(jobProgress.value?.stage ?? '') && jobProgress.value?.status === 'running',
+)
+
+const stuckHint = computed(() => {
+  const status = jobProgress.value
+  if (!status || status.status !== 'running') return false
+  if (!LLM_STAGES.has(status.stage)) return false
+  return elapsedSec.value - stageStartedElapsed.value >= STUCK_HINT_AFTER_SEC
+})
+
+function stepClass(index: number): string {
+  if (index < currentStepIndex.value) return 'bg-slate-100 text-slate-600'
+  if (index === currentStepIndex.value) return 'bg-slate-900 text-white'
+  return 'bg-slate-50 text-slate-400'
+}
+
+function formatElapsed(totalSec: number): string {
+  const safe = Math.max(0, Math.floor(totalSec))
+  const minutes = String(Math.floor(safe / 60)).padStart(2, '0')
+  const seconds = String(safe % 60).padStart(2, '0')
+  return `${minutes}:${seconds}`
+}
+
+function startClock() {
+  if (clockTimer !== null) window.clearInterval(clockTimer)
+  clockTimer = window.setInterval(() => {
+    elapsedSec.value += 1
+  }, 1000)
+}
+
+function initialJobStatus(resp: CompareJobStartResponse): CompareJobStatus {
+  const now = Date.now() / 1000
+  return {
+    job_id: resp.job_id,
+    status: (resp.status as CompareJobStatus['status']) ?? 'queued',
+    stage: 'init',
+    stage_label: 'В очереди',
+    done: 0,
+    total: 0,
+    percent: 0,
+    retry_attempt: 0,
+    retry_max: 0,
+    retry_wait_sec: 0,
+    retry_reason: '',
+    started_at: now,
+    updated_at: now,
+    elapsed_sec: 0,
+    timeout_sec: resp.timeout_sec,
+    cancel_requested: false,
+    error: null,
+    result: null,
+  }
+}
+
+function applyJobStatus(status: CompareJobStatus) {
+  const previousStage = jobProgress.value?.stage
+  jobProgress.value = status
+  cancelRequested.value = status.cancel_requested
+  if (status.status === 'running' && status.stage !== previousStage) {
+    stageStartedElapsed.value = Math.ceil(status.elapsed_sec)
+  }
+}
+
+function finishJobSuccess(status: CompareJobStatus) {
+  running.value = false
+  clearTimers()
+  const response = status.result
+  if (!response) {
+    error.value = 'Задача завершена без результата'
+    errorStage.value = status.stage_label
+    return
+  }
+  result.value = response
+  activeTab.value = 'pairs'
+  toast.success('Сравнение выполнено')
+}
+
+function finishJobError(status: CompareJobStatus) {
+  running.value = false
+  clearTimers()
+  jobProgress.value = status
+  errorStage.value = status.stage_label || ''
+  error.value = status.error || 'Ошибка сравнения'
+  toast.error(`Ошибка сравнения: ${error.value}`)
+}
+
+function finishJobCancelled() {
+  running.value = false
+  clearTimers()
+  toast.warning('Сравнение отменено')
+}
+
+function schedulePoll(id: string) {
+  pollTimer = window.setTimeout(() => {
+    void pollJob(id)
+  }, POLL_INTERVAL_MS)
+}
+
+async function pollJob(id: string) {
+  pollTimer = null
+  try {
+    const { data } = await apiV1.get<CompareJobStatus>(`/compare/jobs/${id}`)
+    elapsedSec.value = Math.max(elapsedSec.value, Math.ceil(data.elapsed_sec))
+    applyJobStatus(data)
+    if (data.status === 'done') {
+      finishJobSuccess(data)
+      return
+    }
+    if (data.status === 'error') {
+      finishJobError(data)
+      return
+    }
+    if (data.status === 'cancelled') {
+      finishJobCancelled()
+      return
+    }
+  } catch (err) {
+    running.value = false
+    clearTimers()
+    errorStage.value = jobProgress.value?.stage_label ?? ''
+    error.value = apiErrorMessage(err)
+    toast.error(`Ошибка сравнения: ${error.value}`)
+    return
+  }
+  schedulePoll(id)
+}
+
+async function cancelJob() {
+  const id = jobId.value
+  if (!id || cancelRequested.value || cancelling.value) return
+  cancelling.value = true
+  try {
+    await apiV1.post(`/compare/jobs/${id}/cancel`)
+    cancelRequested.value = true
+  } catch (err) {
+    toast.error(`Не удалось отменить: ${apiErrorMessage(err)}`)
+  } finally {
+    cancelling.value = false
+  }
+}
 
 const compare = computed(() => result.value?.compare ?? null)
 const llmItems = computed(() => result.value?.llm_items ?? null)
@@ -216,27 +424,39 @@ async function runCompare() {
     toast.warning('Выберите два разных документа')
     return
   }
+  if (running.value) return
   running.value = true
   error.value = ''
+  errorStage.value = ''
   confirmRegion.value = false
   filterQuery.value = ''
   relationFilter.value = ''
   activeFocus.value = null
+  result.value = null
+  jobProgress.value = null
+  jobId.value = ''
+  activeUseLlm.value = useLlm.value
+  elapsedSec.value = 0
+  stageStartedElapsed.value = 0
+  cancelRequested.value = false
+  cancelling.value = false
+  clearTimers()
   try {
-    const { data } = await apiV1.post<CompareResponse>('/compare', {
+    const { data } = await apiV1.post<CompareJobStartResponse>('/compare/jobs', {
       doc_a_id: docAId.value,
       doc_b_id: docBId.value,
       use_llm: useLlm.value,
       limit: Number(limit.value) || 0,
     })
-    result.value = data
-    activeTab.value = 'pairs'
-    toast.success('Сравнение выполнено')
+    jobId.value = data.job_id
+    jobProgress.value = initialJobStatus(data)
+    startClock()
+    schedulePoll(data.job_id)
   } catch (err) {
+    running.value = false
+    clearTimers()
     error.value = apiErrorMessage(err)
     toast.error(`Ошибка сравнения: ${error.value}`)
-  } finally {
-    running.value = false
   }
 }
 
@@ -353,14 +573,14 @@ function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
         </label>
         <label
           class="inline-flex items-center gap-2 text-xs text-slate-500"
-          title="Лимит терминов на сторону (0–280)"
+          title="Лимит терминов на сторону (0 = Авто, до 600)"
         >
           Лимит
           <input
             v-model.number="limit"
             type="number"
             min="0"
-            max="280"
+            max="600"
             :disabled="!useLlm"
             class="h-9 w-20 rounded-md border border-slate-200 bg-white px-2 text-sm tabular-nums text-slate-700 disabled:bg-slate-100"
           />
@@ -375,9 +595,66 @@ function selectTab(tab: 'pairs' | 'ortho' | 'regional') {
           Запустить сравнение
         </button>
       </div>
-      <p v-if="error" class="border-t border-rose-100 bg-rose-50 px-3 py-2 text-sm text-rose-700">
-        {{ error }}
-      </p>
+      <div
+        v-if="running"
+        class="space-y-2 border-t border-slate-100 px-3 py-2.5"
+      >
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <span class="font-medium text-slate-700">{{ jobStageLabel }}</span>
+          <span class="tabular-nums text-slate-500">{{ jobPercent }}%</span>
+          <span class="tabular-nums text-slate-500">Прошло: {{ formatElapsed(elapsedSec) }}</span>
+          <button
+            v-if="jobId && !cancelRequested"
+            type="button"
+            class="ml-auto inline-flex h-7 shrink-0 items-center rounded-md border border-slate-200 px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+            :disabled="cancelling"
+            @click="cancelJob"
+          >
+            {{ cancelling ? 'Отменяем…' : 'Отменить' }}
+          </button>
+          <span v-else-if="cancelRequested" class="ml-auto text-xs text-slate-500">
+            Отмена запрошена…
+          </span>
+        </div>
+        <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+          <div
+            class="h-full rounded-full bg-slate-900 transition-all"
+            :class="pulseBar ? 'animate-pulse' : ''"
+            :style="{ width: `${jobPercent}%` }"
+          />
+        </div>
+        <ol class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <li v-for="(step, idx) in steps" :key="step" class="flex items-center gap-1.5">
+            <span class="rounded px-1.5 py-0.5" :class="stepClass(idx)">{{ step }}</span>
+            <span v-if="idx < steps.length - 1" class="text-slate-300" aria-hidden="true">→</span>
+          </li>
+        </ol>
+        <p
+          v-if="retryAttempt > 0"
+          class="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900"
+        >
+          Повтор запроса к LLM (попытка {{ retryAttempt }}/{{ retryMax }}, пауза
+          {{ retryWaitSec }} с): {{ retryReason }}
+        </p>
+        <p v-if="stuckHint" class="text-[11px] text-slate-500">Ожидаем ответ LLM…</p>
+      </div>
+      <div
+        v-if="error"
+        class="flex flex-wrap items-center gap-2 border-t border-rose-100 bg-rose-50 px-3 py-2 text-sm text-rose-700"
+      >
+        <div class="min-w-0 flex-1">
+          <p class="wrap-anywhere">{{ error }}</p>
+          <p v-if="errorStage" class="text-[11px] text-rose-600">{{ errorStage }}</p>
+        </div>
+        <button
+          type="button"
+          class="inline-flex h-8 shrink-0 items-center rounded-md border border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+          :disabled="running"
+          @click="runCompare"
+        >
+          Повторить
+        </button>
+      </div>
     </section>
 
     <div v-if="compare" class="space-y-4">
